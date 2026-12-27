@@ -1,0 +1,6 @@
+{
+  "name": "EPUB Explorer",
+  "description": "Application locale de recherche plein texte, indexation SQLite FTS5 et lecture sécurisée de bibliothèques EPUB pour Debian 13 (PySide6) avec atelier interactif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

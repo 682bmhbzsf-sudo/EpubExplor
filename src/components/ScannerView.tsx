@@ -1,0 +1,209 @@
+import {useEffect, useState} from 'react';
+import {HardDrive, RefreshCw, Play} from 'lucide-react';
+import {api} from '../api';
+import type {ScanHistoryEntry, VolumeInfo} from '../types';
+
+interface ScannerViewProps {
+  onIndexUpdated: () => void;
+}
+
+function formatGb(bytes: number | null): string {
+  if (!bytes) return '—';
+  return `${(bytes / (1024 ** 3)).toFixed(1)} Gio`;
+}
+
+export function ScannerView({onIndexUpdated}: ScannerViewProps) {
+  const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
+  const [history, setHistory] = useState<ScanHistoryEntry[]>([]);
+  const [folders, setFolders] = useState<Array<{label: string; path: string; volumeId: string}>>([]);
+  const [loading, setLoading] = useState(true);
+  const [scanning, setScanning] = useState<string | null>(null);
+  const [lastSummary, setLastSummary] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getVolumes();
+      setVolumes(data.volumes);
+      setHistory(data.scanHistory);
+      setFolders(data.managedFolders);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la détection des volumes.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function triggerScan(target: 'sample' | 'uploads') {
+    setScanning(target);
+    setLastSummary(null);
+    setError(null);
+    try {
+      const summary = await api.runScan(target);
+      setLastSummary(
+        `Scan terminé : ${summary.discovered_count} détecté(s) · ${summary.indexed_count} indexé(s) · ${summary.unchanged_count} inchangé(s) · ${summary.duplicate_count} doublon(s) · ${summary.error_count} erreur(s).`,
+      );
+      await load();
+      onIndexUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur pendant le scan.');
+    } finally {
+      setScanning(null);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900">
+            Disques et indexation
+          </h1>
+          <p className="text-sm text-slate-600">
+            Volumes Linux détectés via le module <span className="font-mono text-xs">volume_scanner.py</span> et historique des analyses SQLite.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Actualiser
+        </button>
+      </div>
+
+      {lastSummary && (
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">
+          {lastSummary}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error}
+        </div>
+      )}
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-900">Dossiers indexables dans l&apos;atelier</h2>
+        <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+          {folders.map((folder) => {
+            const targetKey = folder.volumeId === 'web-upload' ? 'uploads' : 'sample';
+            return (
+              <div key={folder.volumeId} className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900">{folder.label}</div>
+                  <div className="truncate font-mono text-xs text-slate-500">{folder.path}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={scanning !== null}
+                  onClick={() => void triggerScan(targetKey)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F4E5F] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A] disabled:opacity-60"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {scanning === targetKey ? 'Analyse en cours…' : 'Lancer le scan incrémental'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-900">Volumes montés détectés sur le système</h2>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                <th className="px-4 py-3">Volume</th>
+                <th className="px-4 py-3">Point de montage</th>
+                <th className="px-4 py-3">Type</th>
+                <th className="px-4 py-3">État</th>
+                <th className="px-4 py-3 text-right">Libre / Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-6 text-center text-sm text-slate-500">
+                    Détection des volumes…
+                  </td>
+                </tr>
+              )}
+              {!loading &&
+                volumes.map((v) => (
+                  <tr key={v.volume_id}>
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      <span className="inline-flex items-center gap-2">
+                        <HardDrive className="h-4 w-4 text-slate-400" />
+                        {v.label}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{v.mount_point}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500">
+                      {v.is_external ? 'Externe' : 'Interne'} · {v.fs_type}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-700">
+                      {v.accessible ? 'Accessible' : 'Inaccessible'}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-600 tabular-nums">
+                      {formatGb(v.free_bytes)} / {formatGb(v.total_bytes)}
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-slate-500">
+          Sur votre poste Debian 13 (version PySide6), ce même scanner détecte automatiquement vos disques internes et externes (<span className="font-mono">/media</span>, <span className="font-mono">/mnt</span>, <span className="font-mono">lsblk</span>) avec pause et reprise en arrière-plan.
+        </p>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-900">Historique des scans</h2>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 font-medium text-slate-500">
+                <th className="px-4 py-2.5">Date</th>
+                <th className="px-4 py-2.5">Dossier</th>
+                <th className="px-4 py-2.5 text-right">Détectés</th>
+                <th className="px-4 py-2.5 text-right">Indexés</th>
+                <th className="px-4 py-2.5 text-right">Erreurs</th>
+                <th className="px-4 py-2.5">Statut</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {history.map((h) => (
+                <tr key={h.id}>
+                  <td className="px-4 py-2.5 font-mono text-slate-600 tabular-nums">
+                    {h.started_at.replace('T', ' ').slice(0, 19)}
+                  </td>
+                  <td className="max-w-xs truncate px-4 py-2.5 font-mono text-slate-600">{h.volume_path}</td>
+                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.discovered_count}</td>
+                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.indexed_count}</td>
+                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.error_count}</td>
+                  <td className="px-4 py-2.5 text-slate-700">{h.status}</td>
+                </tr>
+              ))}
+              {history.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                    Aucun scan enregistré.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

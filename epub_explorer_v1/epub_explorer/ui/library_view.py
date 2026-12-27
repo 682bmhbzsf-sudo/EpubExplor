@@ -1,0 +1,157 @@
+"""Vue Bibliothèque : liste filtrable, triable, réindexation individuelle."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..database import DatabaseManager
+from ..indexer import LibraryIndexer
+
+
+class LibraryView(QWidget):
+    open_book_requested = Signal(int)
+    library_changed = Signal()
+
+    def __init__(self, db: DatabaseManager, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.db = db
+        self._books = []
+        self._build_ui()
+        self.refresh()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        header = QLabel("Bibliothèque")
+        header.setStyleSheet("font-size: 20px; font-weight: 700;")
+        layout.addWidget(header)
+
+        filters = QHBoxLayout()
+        self.title_input = QLineEdit()
+        self.title_input.setPlaceholderText("Filtrer par titre…")
+        self.title_input.textChanged.connect(self.refresh)
+        filters.addWidget(self.title_input)
+
+        self.author_input = QLineEdit()
+        self.author_input.setPlaceholderText("Filtrer par auteur…")
+        self.author_input.textChanged.connect(self.refresh)
+        filters.addWidget(self.author_input)
+
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItem("Toutes les langues", "")
+        self.lang_combo.currentIndexChanged.connect(self.refresh)
+        filters.addWidget(self.lang_combo)
+
+        self.sort_combo = QComboBox()
+        self.sort_combo.addItem("Tri : Titre", "title")
+        self.sort_combo.addItem("Tri : Auteur", "authors")
+        self.sort_combo.addItem("Tri : Mots", "word_count")
+        self.sort_combo.addItem("Tri : Indexé récemment", "last_indexed")
+        self.sort_combo.currentIndexChanged.connect(self.refresh)
+        filters.addWidget(self.sort_combo)
+        layout.addLayout(filters)
+
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Titre", "Auteur(s)", "Langue", "Chapitres", "Mots", "Emplacements"])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.doubleClicked.connect(self._open_selected)
+        layout.addWidget(self.table, 1)
+
+        actions = QHBoxLayout()
+        open_btn = QPushButton("Ouvrir dans le lecteur")
+        open_btn.setObjectName("PrimaryButton")
+        open_btn.clicked.connect(self._open_selected)
+        actions.addWidget(open_btn)
+
+        reindex_btn = QPushButton("Réindexer ce livre")
+        reindex_btn.clicked.connect(self._reindex_selected)
+        actions.addWidget(reindex_btn)
+
+        remove_btn = QPushButton("Retirer de la base")
+        remove_btn.clicked.connect(self._remove_selected)
+        actions.addWidget(remove_btn)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+    def refresh(self) -> None:
+        current_lang = str(self.lang_combo.currentData() or "")
+        self.lang_combo.blockSignals(True)
+        self.lang_combo.clear()
+        self.lang_combo.addItem("Toutes les langues", "")
+        for lang in self.db.list_languages():
+            self.lang_combo.addItem(lang, lang)
+        idx = self.lang_combo.findData(current_lang)
+        if idx >= 0:
+            self.lang_combo.setCurrentIndex(idx)
+        self.lang_combo.blockSignals(False)
+
+        self._books = self.db.list_books(
+            title_filter=self.title_input.text(),
+            author_filter=self.author_input.text(),
+            language_filter=str(self.lang_combo.currentData() or ""),
+            sort_by=str(self.sort_combo.currentData() or "title"),
+        )
+        self.table.setRowCount(len(self._books))
+        for row_idx, book in enumerate(self._books):
+            self.table.setItem(row_idx, 0, QTableWidgetItem(str(book["title"])))
+            self.table.setItem(row_idx, 1, QTableWidgetItem(str(book["authors"] or "—")))
+            self.table.setItem(row_idx, 2, QTableWidgetItem(str(book["language"] or "—")))
+            self.table.setItem(row_idx, 3, QTableWidgetItem(str(book["chapter_count"])))
+            self.table.setItem(row_idx, 4, QTableWidgetItem(str(book["word_count"])))
+            loc_text = f"{book['location_count']} ({book['location_status']})"
+            self.table.setItem(row_idx, 5, QTableWidgetItem(loc_text))
+            self.table.item(row_idx, 0).setData(Qt.ItemDataRole.UserRole, book["id"])
+
+    def _selected_book_id(self) -> Optional[int]:
+        row = self.table.currentRow()
+        if row < 0 or row >= len(self._books):
+            return None
+        return int(self._books[row]["id"])
+
+    def _open_selected(self) -> None:
+        book_id = self._selected_book_id()
+        if book_id is not None:
+            self.open_book_requested.emit(book_id)
+
+    def _reindex_selected(self) -> None:
+        book_id = self._selected_book_id()
+        if book_id is None:
+            return
+        outcome = LibraryIndexer(self.db).reindex_book(book_id)
+        QMessageBox.information(self, "Réindexation", f"Résultat : {outcome}")
+        self.refresh()
+        self.library_changed.emit()
+
+    def _remove_selected(self) -> None:
+        book_id = self._selected_book_id()
+        if book_id is None:
+            return
+        confirm = QMessageBox.question(
+            self,
+            "Confirmer la suppression",
+            "Retirer ce livre de l'index SQLite ? Le fichier EPUB sur disque ne sera pas supprimé.",
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            self.db.remove_book(book_id)
+            self.refresh()
+            self.library_changed.emit()

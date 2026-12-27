@@ -1,0 +1,179 @@
+"""Parcours récursif des dossiers avec exclusions, protection anti-boucles et pause."""
+
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+from typing import Callable, Iterable, List, Optional, Sequence, Set
+
+from .config import DEFAULT_EXCLUDED_DIR_NAMES, VIRTUAL_MOUNT_PREFIXES
+from .epub_detector import is_epub_extension
+from .logging_utils import get_logger
+from .models import DiscoveredFile
+
+logger = get_logger(__name__)
+
+
+class CrawlController:
+    """Contrôleur coopératif pour suspendre, reprendre ou annuler un parcours."""
+
+    def __init__(self) -> None:
+        self._pause_event = threading.Event()
+        self._pause_event.set()
+        self._cancel_event = threading.Event()
+
+    def pause(self) -> None:
+        self._pause_event.clear()
+
+    def resume(self) -> None:
+        self._pause_event.set()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self._pause_event.set()
+
+    @property
+    def is_paused(self) -> bool:
+        return not self._pause_event.is_set()
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def checkpoint(self) -> bool:
+        """Attend si en pause ; retourne False si l'opération est annulée."""
+        self._pause_event.wait()
+        return not self._cancel_event.is_set()
+
+
+class FolderCrawler:
+    """Parcourt une arborescence pour trouver les fichiers EPUB sans bloquer."""
+
+    def __init__(
+        self,
+        excluded_paths: Optional[Sequence[str]] = None,
+        excluded_dir_names: Optional[Sequence[str]] = None,
+        follow_symlinks: bool = False,
+    ) -> None:
+        self.excluded_paths: Set[str] = {
+            os.path.normpath(os.path.abspath(os.path.expanduser(p)))
+            for p in (excluded_paths or [])
+            if p and p.strip()
+        }
+        names = excluded_dir_names if excluded_dir_names is not None else DEFAULT_EXCLUDED_DIR_NAMES
+        self.excluded_dir_names: Set[str] = {n.strip().strip("/") for n in names if n and n.strip()}
+        self.follow_symlinks = follow_symlinks
+        self.errors: List[str] = []
+
+    def _is_excluded(self, full_path: str, entry_name: str, root_path: str) -> bool:
+        normalized = os.path.normpath(full_path)
+        if normalized in self.excluded_paths:
+            return True
+        for excl in self.excluded_paths:
+            if normalized.startswith(excl + os.sep):
+                return True
+        # Ne pas ignorer les répertoires virtuels seulement si explicitement ciblés
+        if root_path == "/":
+            for prefix in VIRTUAL_MOUNT_PREFIXES:
+                if normalized == prefix or normalized.startswith(prefix + "/"):
+                    return True
+        if entry_name in self.excluded_dir_names:
+            return True
+        for pattern in self.excluded_dir_names:
+            if "/" in pattern and normalized.endswith("/" + pattern):
+                return True
+        return False
+
+    def crawl(
+        self,
+        root_dir: str | Path,
+        volume_id: str,
+        controller: Optional[CrawlController] = None,
+        on_discovered: Optional[Callable[[DiscoveredFile, int], None]] = None,
+    ) -> List[DiscoveredFile]:
+        """Retourne la liste des fichiers EPUB détectés sous root_dir."""
+        return list(self.iter_epub_files(root_dir, volume_id, controller, on_discovered))
+
+    def iter_epub_files(
+        self,
+        root_dir: str | Path,
+        volume_id: str,
+        controller: Optional[CrawlController] = None,
+        on_discovered: Optional[Callable[[DiscoveredFile, int], None]] = None,
+    ) -> Iterable[DiscoveredFile]:
+        """Générateur résilient : gère accents, espaces, symlinks cycliques et permissions."""
+        root_str = os.path.normpath(os.path.abspath(os.path.expanduser(str(root_dir))))
+        self.errors = []
+
+        if not os.path.isdir(root_str):
+            msg = f"Dossier inaccessible ou introuvable : {root_str}"
+            logger.warning(msg)
+            self.errors.append(msg)
+            return
+
+        visited_dirs: Set[tuple[int, int]] = set()
+        stack: List[str] = [root_str]
+        discovered_count = 0
+
+        while stack:
+            if controller and not controller.checkpoint():
+                logger.info("Parcours annulé par l'utilisateur.")
+                return
+
+            current = stack.pop()
+            try:
+                dir_stat = os.stat(current, follow_symlinks=self.follow_symlinks)
+            except OSError as exc:
+                self._record_error(f"Impossible de lire le dossier {current} : {exc}")
+                continue
+
+            dir_key = (dir_stat.st_dev, dir_stat.st_ino)
+            if dir_key in visited_dirs:
+                continue
+            visited_dirs.add(dir_key)
+
+            try:
+                with os.scandir(current) as entries:
+                    subdirs: List[str] = []
+                    for entry in entries:
+                        if controller and not controller.checkpoint():
+                            return
+                        entry_path = entry.path
+                        try:
+                            if entry.is_symlink() and not self.follow_symlinks:
+                                # Éviter les boucles dues aux liens symboliques
+                                continue
+                            if self._is_excluded(entry_path, entry.name, root_str):
+                                continue
+                            if entry.is_dir(follow_symlinks=self.follow_symlinks):
+                                subdirs.append(entry_path)
+                            elif entry.is_file(follow_symlinks=self.follow_symlinks):
+                                if is_epub_extension(entry.name):
+                                    st = entry.stat(follow_symlinks=self.follow_symlinks)
+                                    discovered = DiscoveredFile(
+                                        path=os.path.normpath(entry_path),
+                                        volume_id=volume_id,
+                                        size=int(st.st_size),
+                                        mtime=float(st.st_mtime),
+                                    )
+                                    discovered_count += 1
+                                    if on_discovered:
+                                        on_discovered(discovered, discovered_count)
+                                    yield discovered
+                        except PermissionError as exc:
+                            self._record_error(f"Permission refusée : {entry_path} ({exc})")
+                        except OSError as exc:
+                            self._record_error(f"Erreur d'accès : {entry_path} ({exc})")
+                    # Ordre stable alphabétique
+                    subdirs.sort(reverse=True)
+                    stack.extend(subdirs)
+            except PermissionError as exc:
+                self._record_error(f"Permission refusée sur {current} ({exc})")
+            except OSError as exc:
+                self._record_error(f"Impossible de parcourir {current} ({exc})")
+
+    def _record_error(self, message: str) -> None:
+        logger.warning(message)
+        if len(self.errors) < 500:
+            self.errors.append(message)

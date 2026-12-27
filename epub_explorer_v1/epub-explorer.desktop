@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=EPUB Explorer
+Comment=Recherche plein texte, indexation SQLite FTS5 et lecture sécurisée de livres EPUB
+Exec=__APP_DIR__/run.sh
+Terminal=false
+Categories=Office;Viewer;Utility;
