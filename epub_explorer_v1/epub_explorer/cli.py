@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("integrity")
     sub.add_parser("rebuild-fts")
     sub.add_parser("scan-history")
+    p_scan_errors = sub.add_parser("scan-errors")
+    p_scan_errors.add_argument("--scan-id", type=int, default=None)
     sub.add_parser("favorites")
     sub.add_parser("history")
     sub.add_parser("languages")
@@ -89,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     p_read.add_argument("--font-size", type=int, default=17)
     p_read.add_argument("--theme", default="paper")
     p_read.add_argument("--highlight", default="")
+    p_read.add_argument("--layout-mode", default="auto", choices=["auto", "original", "reflowable"])
 
     p_add_fav = sub.add_parser("add-favorite")
     p_add_fav.add_argument("--book-id", type=int, required=True)
@@ -133,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
             _emit({"reindexed_chapters": count})
         elif args.cmd == "scan-history":
             _emit({"history": db.list_scan_history()})
+        elif args.cmd == "scan-errors":
+            _emit({"errors": db.list_scan_errors(scan_history_id=args.scan_id)})
         elif args.cmd == "languages":
             _emit({"languages": db.list_languages()})
         elif args.cmd == "scan":
@@ -215,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
                         font_size=args.font_size,
                         theme=args.theme,
                         highlight_query=args.highlight,
+                        layout_mode=args.layout_mode,
                     )
                 except Exception:
                     rendered = None
@@ -232,7 +238,13 @@ def main(argv: list[str] | None = None) -> int:
                     "chapters": chapters,
                     "active_chapter": full_ch,
                     "rendered_body_html": rendered["body_html"] if rendered else None,
+                    "rendered_body_attrs": rendered.get("body_attrs", "") if rendered else "",
                     "rendered_css": rendered["css"] if rendered else "",
+                    "rendered_reader_css": rendered.get("reader_css", "") if rendered else "",
+                    "is_fixed_layout": bool(rendered.get("is_fixed_layout")) if rendered else False,
+                    "effective_layout": rendered.get("effective_layout", "reflowable") if rendered else "reflowable",
+                    "page_width": rendered.get("page_width") if rendered else None,
+                    "page_height": rendered.get("page_height") if rendered else None,
                     "reading_position": db.get_reading_position(args.book_id),
                     "source_available": available_loc is not None,
                 }

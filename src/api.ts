@@ -3,6 +3,7 @@ import type {
   FavoriteEntry,
   ReaderPayload,
   ReadingHistoryEntry,
+  ScanErrorEntry,
   ScanHistoryEntry,
   SearchMode,
   SearchResponse,
@@ -75,12 +76,14 @@ export const api = {
     fontSize?: number;
     theme?: 'paper' | 'sepia' | 'dark';
     highlight?: string;
+    layoutMode?: 'auto' | 'original' | 'reflowable';
   }) => {
     const sp = new URLSearchParams();
     if (params.chapterId) sp.set('chapterId', String(params.chapterId));
     if (params.fontSize) sp.set('fontSize', String(params.fontSize));
     if (params.theme) sp.set('theme', params.theme);
     if (params.highlight) sp.set('highlight', params.highlight);
+    if (params.layoutMode) sp.set('layoutMode', params.layoutMode);
     return requestJson<ReaderPayload>(`/api/reader/${params.bookId}?${sp.toString()}`);
   },
 
@@ -109,11 +112,18 @@ export const api = {
       missing_count: number;
       error_count: number;
       status: string;
+      error_details?: ScanErrorEntry[];
+      scan_history_id?: number;
     }>('/api/scan', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({target}),
     }),
+
+  getScanErrors: (scanId?: number) => {
+    const qs = scanId ? `?scanId=${encodeURIComponent(String(scanId))}` : '';
+    return requestJson<{errors: ScanErrorEntry[]}>(`/api/scan-errors${qs}`);
+  },
 
   listFavorites: () => requestJson<{favorites: FavoriteEntry[]}>('/api/favorites'),
 

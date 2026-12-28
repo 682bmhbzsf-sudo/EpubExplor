@@ -127,6 +127,15 @@ class SearchResponse:
 
 
 @dataclass
+class ScanError:
+    """Erreur détaillée rattachée à un fichier ou dossier précis."""
+
+    file_path: str
+    message: str
+    stage: str = "indexing"
+
+
+@dataclass
 class ScanSummary:
     """Bilan d'une opération de scan et d'indexation."""
 
@@ -141,4 +150,5 @@ class ScanSummary:
     error_count: int = 0
     status: str = "completed"
     errors: List[str] = field(default_factory=list)
+    error_details: List[ScanError] = field(default_factory=list)
     scan_history_id: Optional[int] = None

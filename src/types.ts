@@ -129,6 +129,15 @@ export interface ScanHistoryEntry {
   status: string;
 }
 
+export interface ScanErrorEntry {
+  id?: number;
+  scan_history_id?: number;
+  file_path: string;
+  message: string;
+  stage: string;
+  created_at?: string;
+}
+
 export interface FavoriteEntry {
   id: number;
   book_id: number;
@@ -166,7 +175,13 @@ export interface ReaderPayload {
   chapters: ChapterSummary[];
   active_chapter: ChapterSummary & {extracted_text: string};
   rendered_body_html: string | null;
+  rendered_body_attrs?: string;
   rendered_css: string;
+  rendered_reader_css?: string;
+  is_fixed_layout?: boolean;
+  effective_layout?: 'fixed' | 'reflowable';
+  page_width?: number | null;
+  page_height?: number | null;
   reading_position: {
     chapter_id: number | null;
     reading_position: number;

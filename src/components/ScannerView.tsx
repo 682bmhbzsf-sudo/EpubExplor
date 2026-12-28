@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
-import {HardDrive, RefreshCw, Play} from 'lucide-react';
+import {HardDrive, RefreshCw, Play, Copy, Check, X} from 'lucide-react';
 import {api} from '../api';
-import type {ScanHistoryEntry, VolumeInfo} from '../types';
+import type {ScanErrorEntry, ScanHistoryEntry, VolumeInfo} from '../types';
 
 interface ScannerViewProps {
   onIndexUpdated: () => void;
@@ -12,13 +12,26 @@ function formatGb(bytes: number | null): string {
   return `${(bytes / (1024 ** 3)).toFixed(1)} Gio`;
 }
 
+interface LastScanResult {
+  discovered: number;
+  indexed: number;
+  unchanged: number;
+  duplicate: number;
+  errors: number;
+  scanId?: number;
+  errorDetails: ScanErrorEntry[];
+}
+
 export function ScannerView({onIndexUpdated}: ScannerViewProps) {
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [history, setHistory] = useState<ScanHistoryEntry[]>([]);
   const [folders, setFolders] = useState<Array<{label: string; path: string; volumeId: string}>>([]);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState<string | null>(null);
-  const [lastSummary, setLastSummary] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<LastScanResult | null>(null);
+  const [activeErrors, setActiveErrors] = useState<ScanErrorEntry[] | null>(null);
+  const [activeErrorsTitle, setActiveErrorsTitle] = useState('');
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
@@ -42,19 +55,50 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
 
   async function triggerScan(target: 'sample' | 'uploads') {
     setScanning(target);
-    setLastSummary(null);
+    setLastResult(null);
     setError(null);
     try {
       const summary = await api.runScan(target);
-      setLastSummary(
-        `Scan terminé : ${summary.discovered_count} détecté(s) · ${summary.indexed_count} indexé(s) · ${summary.unchanged_count} inchangé(s) · ${summary.duplicate_count} doublon(s) · ${summary.error_count} erreur(s).`,
-      );
+      setLastResult({
+        discovered: summary.discovered_count,
+        indexed: summary.indexed_count,
+        unchanged: summary.unchanged_count,
+        duplicate: summary.duplicate_count,
+        errors: summary.error_count,
+        scanId: summary.scan_history_id,
+        errorDetails: summary.error_details ?? [],
+      });
       await load();
       onIndexUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur pendant le scan.');
     } finally {
       setScanning(null);
+    }
+  }
+
+  async function openErrorsForScan(scanId?: number, inlineDetails?: ScanErrorEntry[], label = 'Erreurs d’indexation') {
+    if (inlineDetails && inlineDetails.length > 0) {
+      setActiveErrorsTitle(label);
+      setActiveErrors(inlineDetails);
+      return;
+    }
+    try {
+      const res = await api.getScanErrors(scanId);
+      setActiveErrorsTitle(label);
+      setActiveErrors(res.errors);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de charger les erreurs du scan.');
+    }
+  }
+
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopiedPath(path);
+      window.setTimeout(() => setCopiedPath(null), 1500);
+    } catch {
+      // Clipboard indisponible
     }
   }
 
@@ -79,11 +123,90 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
         </button>
       </div>
 
-      {lastSummary && (
-        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">
-          {lastSummary}
+      {lastResult && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">
+          <div className="tabular-nums">
+            Scan terminé : {lastResult.discovered} détecté(s) · {lastResult.indexed} indexé(s) ·{' '}
+            {lastResult.unchanged} inchangé(s) · {lastResult.duplicate} doublon(s) ·{' '}
+            {lastResult.errors > 0 ? (
+              <button
+                type="button"
+                onClick={() =>
+                  void openErrorsForScan(
+                    lastResult.scanId,
+                    lastResult.errorDetails,
+                    `Erreurs du dernier scan (${lastResult.errors})`,
+                  )
+                }
+                className="font-semibold text-red-700 underline underline-offset-2 hover:text-red-800"
+              >
+                {lastResult.errors} erreur(s)
+              </button>
+            ) : (
+              <span>0 erreur</span>
+            )}
+            .
+          </div>
+          {lastResult.errors > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                void openErrorsForScan(
+                  lastResult.scanId,
+                  lastResult.errorDetails,
+                  `Erreurs du dernier scan (${lastResult.errors})`,
+                )
+              }
+              className="rounded-md border border-red-200 bg-red-50 px-3 py-1 text-xs font-medium whitespace-nowrap text-red-700 hover:bg-red-100"
+            >
+              Voir les erreurs
+            </button>
+          )}
         </div>
       )}
+
+      {activeErrors && (
+        <section className="rounded-xl border border-red-200 bg-white overflow-hidden">
+          <div className="flex items-center justify-between border-b border-red-100 bg-red-50/70 px-4 py-3">
+            <h2 className="text-sm font-semibold text-red-900">{activeErrorsTitle}</h2>
+            <button
+              type="button"
+              onClick={() => setActiveErrors(null)}
+              className="rounded p-1 text-red-700 hover:bg-red-100"
+              aria-label="Fermer les erreurs"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {activeErrors.length === 0 ? (
+            <div className="px-4 py-6 text-sm text-slate-500">
+              Aucun détail enregistré pour ce scan.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {activeErrors.map((err, i) => (
+                <div key={`${err.file_path}-${i}`} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-xs font-semibold text-red-700">
+                      {err.stage === 'crawling' ? 'Parcours' : 'Extraction'} · {err.message}
+                    </div>
+                    <div className="break-all font-mono text-xs text-slate-600">{err.file_path}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyPath(err.file_path)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50"
+                  >
+                    {copiedPath === err.file_path ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedPath === err.file_path ? 'Copié' : 'Copier le chemin'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
@@ -189,7 +312,25 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
                   <td className="max-w-xs truncate px-4 py-2.5 font-mono text-slate-600">{h.volume_path}</td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.discovered_count}</td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.indexed_count}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{h.error_count}</td>
+                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                    {h.error_count > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openErrorsForScan(
+                            h.id,
+                            undefined,
+                            `Erreurs du scan #${h.id} (${h.error_count})`,
+                          )
+                        }
+                        className="font-semibold text-red-700 underline underline-offset-2 hover:text-red-800"
+                      >
+                        {h.error_count}
+                      </button>
+                    ) : (
+                      h.error_count
+                    )}
+                  </td>
                   <td className="px-4 py-2.5 text-slate-700">{h.status}</td>
                 </tr>
               ))}

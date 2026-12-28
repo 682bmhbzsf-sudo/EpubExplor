@@ -27,3 +27,12 @@ Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr
 
 ### Corrigé
 - **Déplacement de fichier dans `indexer.py`** : mise à jour directe en place d’un ancien emplacement manquant avant toute insertion, évitant l’erreur `sqlite3.IntegrityError: UNIQUE constraint failed: locations.file_path`.
+- **Erreurs d’indexation cliquables (`models.py`, `folder_crawler.py`, `indexer.py`, `database.py`, `cli.py`, `ui/scanner_view.py`, `ScannerView.tsx`)** : persistance des erreurs détaillées dans la nouvelle table SQLite `scan_errors` (migration v2), lien cliquable sur le compteur d’erreurs et bouton **Voir les erreurs** ouvrant `ScanErrorsDialog` (ouvrir le dossier, ouvrir le fichier, copier le chemin, copier le rapport).
+- **Contraste de la barre de progression (`ui/scanner_view.py`)** : texte automatiquement blanc sur fond sombre à partir de 55 % pour une meilleure lisibilité du `100%`.
+- **Refonte du lecteur EPUB (`reader_service.py`, `text_processor.py`, `main.py`, `ui/reader_widget.py`, `cli.py`, `ReaderView.tsx`)** :
+  - Prise en charge de `<link>` quel que soit l’ordre des attributs (`href` avant `rel`), des blocs `<style>` inline, des `@import` locaux, des `url(...)` CSS (images de fond, polices `@font-face`), des attributs `srcset`, des `<image href/xlink:href>` dans les SVG et des attributs `<html>`/`<body>`.
+  - Schéma local personnalisé `epub://` pour Qt WebEngine supprimant la limite de 2 Mo de `setHtml()` tout en gardant JavaScript désactivé et tout accès réseau bloqué.
+  - Détection automatique des pages fixes / atlas (`rendition:layout="pre-paginated"`, `viewport`, heuristique CSS `position: absolute`) avec mode **Auto / Original / Texte adapté**, zoom/ajustement automatique et CSS lecteur à spécificité nulle (`:where(...)`).
+  - Développement des balises XHTML auto-fermées non vides (`<a/>`, `<div/>`, `<span/>`) hors `<svg>`/`<style>` et correction de `extract_text_from_html` pour garder `sup`, `sub`, `span`, `em`, `a` en ligne (`H2O`, `XIVe siècle`).
+  - Correction de la surbrillance pour ignorer `<style>`/`<script>`/`<title>`, barre d’outils lecteur en deux lignes sans troncature et table des matières avec retour à la ligne.
+  - Suite de tests passée à 10/10 (`test_reader_atlas_css_svg_fixed_layout_and_inline_text`).

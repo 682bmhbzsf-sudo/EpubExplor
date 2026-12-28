@@ -101,6 +101,12 @@ class TestEpubExplorer(unittest.TestCase):
         self.assertEqual(summary.discovered_count, 5)
         self.assertEqual(summary.indexed_count, 4)
         self.assertEqual(summary.error_count, 1)
+        self.assertEqual(len(summary.error_details), 1)
+        self.assertTrue(summary.error_details[0].file_path.endswith("corrompu.epub"))
+        persisted_errors = self.db.list_scan_errors(summary.scan_history_id)
+        self.assertEqual(len(persisted_errors), 1)
+        self.assertEqual(persisted_errors[0]["file_path"], str(corrupted))
+        self.assertEqual(persisted_errors[0]["stage"], "indexing")
 
     # 7. Gestion des doublons
     def test_duplicate_detection_without_reindexing(self) -> None:
@@ -239,6 +245,116 @@ class TestEpubExplorer(unittest.TestCase):
         self.assertFalse(sem.is_available())
         with self.assertRaises(SemanticSearchUnavailableError):
             sem.search("lumière")
+
+    # Test de fidélité lecteur : CSS inversé, @import, url(), SVG <image>, fixed-layout, balises inline
+    def test_reader_atlas_css_svg_fixed_layout_and_inline_text(self) -> None:
+        from epub_explorer.text_processor import extract_text_from_html, sanitize_css_for_reader
+
+        atlas_path = self.tmp_dir / "atlas_test.epub"
+        png_1x1 = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        xhtml = """<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink" lang="fr">
+<head>
+  <meta name="viewport" content="width=600, height=800" />
+  <link href="../Styles/atlas.css" rel="stylesheet" type="text/css" />
+  <style>.inline-note { color: #333; }</style>
+</head>
+<body id="page-10" class="fixed-atlas">
+  <a id="anchor-10"/>
+  <div class="canvas">
+    <svg viewBox="0 0 600 800">
+      <image xlink:href="../Images/diagram.png" width="600" height="800"/>
+    </svg>
+    <p class="label">La molécule H<sub>2</sub>O au XIV<sup>e</sup> siècle.</p>
+    <div class="bg-box"/>
+  </div>
+  <script>alert('xss')</script>
+</body>
+</html>"""
+        base_css = """
+.label { position: absolute; left: 40px; top: 120px; }
+.blocked { background: url("https://example.com/tracker.png"); width: expression(alert(1)); }
+"""
+        atlas_css = """
+@import url("base.css");
+@import url("https://evil.example/remote.css");
+.bg-box { background-image: url("../Images/diagram.png"); position: absolute; top: 0; left: 0; }
+"""
+        opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Atlas Test</dc:title>
+    <dc:creator>Tester</dc:creator>
+    <dc:language>fr</dc:language>
+    <meta property="rendition:layout">pre-paginated</meta>
+  </metadata>
+  <manifest>
+    <item id="p10" href="Text/page10.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css1" href="Styles/atlas.css" media-type="text/css"/>
+    <item id="css2" href="Styles/base.css" media-type="text/css"/>
+    <item id="img1" href="Images/diagram.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="p10"/></spine>
+</package>"""
+        with zipfile.ZipFile(atlas_path, "w") as zf:
+            zf.writestr("META-INF/container.xml",
+                        '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                        '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+                        '</container>')
+            zf.writestr("OEBPS/content.opf", opf)
+            zf.writestr("OEBPS/Text/page10.xhtml", xhtml)
+            zf.writestr("OEBPS/Styles/atlas.css", atlas_css)
+            zf.writestr("OEBPS/Styles/base.css", base_css)
+            zf.writestr("OEBPS/Images/diagram.png", png_1x1)
+
+        # 1) Extraction texte inline : H2O et XIVe ne doivent pas être coupés sur plusieurs lignes
+        plain_text, _ = extract_text_from_html(xhtml)
+        self.assertIn("H2O", plain_text)
+        self.assertIn("XIVe siècle", plain_text)
+
+        # 2) Assainissement CSS : conserve position:absolute, retire expression() et URL réseau
+        safe_css = sanitize_css_for_reader(base_css + atlas_css)
+        self.assertIn("position: absolute", safe_css)
+        self.assertNotIn("expression(", safe_css)
+        self.assertNotIn("example.com", safe_css)
+        self.assertNotIn("evil.example", safe_css)
+
+        # 3) Rendu complet : <link href=... rel=stylesheet>, @import local, CSS url(), SVG <image>,
+        #    attributs <body>, développement de <a/> et <div/>, détection fixed-layout 600x800
+        svc = EpubReaderService()
+        rendered = svc.load_chapter_html(atlas_path, "OEBPS/Text/page10.xhtml", highlight_query="absolute")
+        html_out = str(rendered["html"])
+        self.assertTrue(rendered["is_fixed_layout"])
+        self.assertEqual(rendered["effective_layout"], "fixed")
+        self.assertEqual(rendered["page_width"], 600)
+        self.assertEqual(rendered["page_height"], 800)
+        self.assertIn('id="page-10"', html_out)
+        self.assertIn('class="fixed-atlas"', html_out)
+        self.assertIn("position: absolute; left: 40px; top: 120px;", str(rendered["css"]))
+        self.assertIn("data:image/png;base64,", str(rendered["css"]))
+        self.assertIn("data:image/png;base64,", str(rendered["body_html"]))
+        self.assertIn('<a id="anchor-10"></a>', str(rendered["body_html"]))
+        self.assertIn('<div class="bg-box"></div>', str(rendered["body_html"]))
+        self.assertNotIn("<script", html_out.lower())
+        # La surbrillance ne doit pas corrompre le mot "absolute" dans <style>
+        self.assertNotIn("position: <mark>absolute</mark>", html_out)
+
+        # 4) Mode reflowable explicite
+        reflow = svc.load_chapter_html(atlas_path, "OEBPS/Text/page10.xhtml", layout_mode="reflowable")
+        self.assertEqual(reflow["effective_layout"], "reflowable")
+
+        # 5) Flux direct epub:// + blocage de path traversal
+        data, mime, meta = svc.read_archive_resource(atlas_path, "OEBPS/Text/page10.xhtml")
+        self.assertIn("text/html", mime)
+        self.assertTrue(meta["is_fixed_layout"])
+        self.assertIn(b"Content-Security-Policy", data)
+        self.assertIn(b"../Styles/atlas.css", data)
+        with self.assertRaises(ValueError):
+            svc.read_archive_resource(atlas_path, "../../etc/passwd")
 
 
 if __name__ == "__main__":

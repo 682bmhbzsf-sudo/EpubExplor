@@ -259,6 +259,10 @@ async function startServer() {
       if (req.query.highlight) {
         args.push('--highlight', String(req.query.highlight));
       }
+      if (req.query.layoutMode) {
+        const lm = String(req.query.layoutMode);
+        if (['auto', 'original', 'reflowable'].includes(lm)) args.push('--layout-mode', lm);
+      }
       res.json(await runCli(args));
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur lecture chapitre'});
@@ -317,6 +321,21 @@ async function startServer() {
       res.json(summary);
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur scan'});
+    }
+  });
+
+  app.get('/api/scan-errors', async (req: Request, res: Response) => {
+    try {
+      const args = ['scan-errors'];
+      if (req.query.scanId) {
+        const sid = Number(req.query.scanId);
+        if (Number.isInteger(sid) && sid > 0) {
+          args.push('--scan-id', String(sid));
+        }
+      }
+      res.json(await runCli(args));
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur lecture erreurs de scan'});
     }
   });
 

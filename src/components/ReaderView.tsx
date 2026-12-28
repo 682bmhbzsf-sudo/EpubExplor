@@ -13,18 +13,62 @@ interface ReaderViewProps {
 }
 
 type ReaderTheme = 'paper' | 'sepia' | 'dark';
+type LayoutMode = 'auto' | 'original' | 'reflowable';
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function buildSandboxedSrcDoc(
   bodyHtml: string,
   chapterCss: string,
+  readerCss: string,
+  bodyAttrs: string,
   fontSize: number,
   theme: ReaderTheme,
+  effectiveLayout: 'fixed' | 'reflowable',
 ): string {
   const palette = {
-    paper: {bg: '#FCFBFA', fg: '#1F2328', muted: '#5E6570', markBg: '#FDE68A'},
-    sepia: {bg: '#F4EDE1', fg: '#2F261D', muted: '#6F6252', markBg: '#F0CE7D'},
-    dark: {bg: '#161A20', fg: '#E6E4DF', muted: '#9CA3AF', markBg: '#6B5416'},
+    paper: {bg: '#FCFBFA', desk: '#E8ECEF', fg: '#1F2328', muted: '#5E6570', markBg: '#FDE68A', border: '#D0D7DE'},
+    sepia: {bg: '#F4EDE1', desk: '#E3D9C7', fg: '#2F261D', muted: '#6F6252', markBg: '#F0CE7D', border: '#D4C6B0'},
+    dark: {bg: '#161A20', desk: '#0D1014', fg: '#E6E4DF', muted: '#9CA3AF', markBg: '#6B5416', border: '#2C333C'},
   }[theme];
+
+  const fallbackReaderCss =
+    effectiveLayout === 'fixed'
+      ? `
+:where(html) { background-color: ${palette.desk}; margin: 0; padding: 16px 0; }
+:where(body) { background-color: #FFFFFF; margin: 0 auto; position: relative; box-shadow: 0 2px 18px rgba(15, 23, 42, 0.14); }
+mark { background: ${palette.markBg}; color: inherit; border-radius: 2px; }`
+      : `
+:where(html) { background-color: ${palette.bg}; color: ${palette.fg}; }
+:where(body) {
+  background-color: ${palette.bg};
+  color: ${palette.fg};
+  font-family: Georgia, "Liberation Serif", serif;
+  font-size: ${fontSize}px;
+  line-height: 1.68;
+  margin: 0 auto;
+  padding: 2.25rem 2rem 3.5rem;
+  max-width: 72ch;
+  overflow-wrap: break-word;
+}
+:where(h1, h2, h3, h4) { line-height: 1.25; margin-top: 1.2em; margin-bottom: 0.6em; break-after: avoid; }
+:where(p) { margin: 0 0 0.85em 0; }
+:where(img, svg) { max-width: 100%; height: auto; }
+:where(figure) { margin: 1.2em auto; text-align: center; break-inside: avoid; }
+:where(sup, sub) { font-size: 0.74em; line-height: 0; position: relative; vertical-align: baseline; }
+:where(sup) { top: -0.45em; }
+:where(sub) { bottom: -0.22em; }
+:where(table) { border-collapse: collapse; max-width: 100%; margin: 1em 0; }
+:where(th, td) { border: 1px solid ${palette.border}; padding: 0.35em 0.55em; }
+mark { background: ${palette.markBg}; color: inherit; padding: 0 2px; border-radius: 2px; }
+:where(a) { color: inherit; text-decoration: underline; }`;
 
   return `<!doctype html>
 <html lang="fr">
@@ -33,31 +77,10 @@ function buildSandboxedSrcDoc(
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;" />
 <style>
 ${chapterCss}
-html, body {
-  background: ${palette.bg} !important;
-  color: ${palette.fg} !important;
-  font-family: Georgia, "Liberation Serif", serif;
-  font-size: ${fontSize}px;
-  line-height: 1.68;
-  margin: 0 auto;
-  padding: 2.25rem 2rem 3.5rem;
-  max-width: 70ch;
-  overflow-wrap: break-word;
-}
-h1, h2, h3 {
-  color: ${palette.fg} !important;
-  line-height: 1.25;
-  margin-top: 0.4em;
-  margin-bottom: 0.75em;
-  border-color: ${palette.muted}40 !important;
-}
-p { margin: 0 0 1.05em 0; }
-img, svg { max-width: 100%; height: auto; border-radius: 6px; }
-mark { background: ${palette.markBg}; color: ${palette.fg}; padding: 0 2px; border-radius: 2px; }
-a { color: inherit; }
+${readerCss || fallbackReaderCss}
 </style>
 </head>
-<body>${bodyHtml}</body>
+<body${bodyAttrs || ''}>${bodyHtml}</body>
 </html>`;
 }
 
@@ -73,6 +96,7 @@ export function ReaderView({
   const [payload, setPayload] = useState<ReaderPayload | null>(null);
   const [fontSize, setFontSize] = useState(17);
   const [theme, setTheme] = useState<ReaderTheme>('paper');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('auto');
   const [highlight, setHighlight] = useState(initialHighlight);
   const [searchInput, setSearchInput] = useState(initialHighlight);
   const [fullscreen, setFullscreen] = useState(false);
@@ -91,16 +115,24 @@ export function ReaderView({
     setSearchInput(initialHighlight);
   }, [initialHighlight]);
 
-  async function loadChapter(bookId: number, chapterId?: number, nextHighlight = highlight) {
+  async function loadChapter(
+    bookId: number,
+    chapterId?: number,
+    nextHighlight = highlight,
+    nextLayoutMode: LayoutMode = layoutMode,
+    nextTheme: ReaderTheme = theme,
+    nextFontSize: number = fontSize,
+  ) {
     setLoading(true);
     setError(null);
     try {
       const data = await api.readChapter({
         bookId,
         chapterId,
-        fontSize,
-        theme,
+        fontSize: nextFontSize,
+        theme: nextTheme,
         highlight: nextHighlight,
+        layoutMode: nextLayoutMode,
       });
       setPayload(data);
       const cid = data.active_chapter.id;
@@ -125,25 +157,42 @@ export function ReaderView({
     return payload.chapters.findIndex((c) => c.id === payload.active_chapter.id);
   }, [payload]);
 
+  const effectiveLayout: 'fixed' | 'reflowable' =
+    layoutMode === 'original'
+      ? 'fixed'
+      : layoutMode === 'reflowable'
+        ? 'reflowable'
+        : payload?.effective_layout === 'fixed'
+          ? 'fixed'
+          : 'reflowable';
+
   const srcDoc = useMemo(() => {
     if (!payload) return '';
     if (payload.rendered_body_html) {
-      return buildSandboxedSrcDoc(payload.rendered_body_html, payload.rendered_css || '', fontSize, theme);
+      return buildSandboxedSrcDoc(
+        payload.rendered_body_html,
+        payload.rendered_css || '',
+        payload.rendered_reader_css || '',
+        payload.rendered_body_attrs || '',
+        fontSize,
+        theme,
+        effectiveLayout,
+      );
     }
-    const escapedText = payload.active_chapter.extracted_text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
+    const escapedText = escapeHtmlText(payload.active_chapter.extracted_text)
       .split('\n\n')
       .map((p) => `<p>${p}</p>`)
       .join('');
     return buildSandboxedSrcDoc(
-      `<h1>${payload.active_chapter.chapter_title}</h1>${escapedText}`,
+      `<h1>${escapeHtmlText(payload.active_chapter.chapter_title)}</h1>${escapedText}`,
+      '',
+      '',
       '',
       fontSize,
       theme,
+      'reflowable',
     );
-  }, [payload, fontSize, theme]);
+  }, [payload, fontSize, theme, effectiveLayout]);
 
   function handleSearchInChapter(e: FormEvent) {
     e.preventDefault();
@@ -209,12 +258,34 @@ export function ReaderView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Mode de mise en page"
+            value={layoutMode}
+            onChange={(e) => {
+              const nextMode = e.target.value as LayoutMode;
+              setLayoutMode(nextMode);
+              if (activeBookId !== null && payload) {
+                void loadChapter(activeBookId, payload.active_chapter.id, searchInput, nextMode, theme, fontSize);
+              }
+            }}
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+          >
+            <option value="auto">Auto</option>
+            <option value="original">Original (schémas)</option>
+            <option value="reflowable">Texte adapté</option>
+          </select>
+
           <div className="flex items-center gap-1 rounded-md bg-slate-100 p-0.5 text-xs">
             {(['paper', 'sepia', 'dark'] as ReaderTheme[]).map((t) => (
               <button
                 key={t}
                 type="button"
-                onClick={() => setTheme(t)}
+                onClick={() => {
+                  setTheme(t);
+                  if (activeBookId !== null && payload) {
+                    void loadChapter(activeBookId, payload.active_chapter.id, searchInput, layoutMode, t, fontSize);
+                  }
+                }}
                 className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
                   theme === t ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -227,7 +298,13 @@ export function ReaderView({
           <div className="flex items-center gap-1.5 text-xs text-slate-600">
             <button
               type="button"
-              onClick={() => setFontSize((s) => Math.max(13, s - 1))}
+              onClick={() => {
+                const next = Math.max(13, fontSize - 1);
+                setFontSize(next);
+                if (activeBookId !== null && payload) {
+                  void loadChapter(activeBookId, payload.active_chapter.id, searchInput, layoutMode, theme, next);
+                }
+              }}
               className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50"
             >
               A−
@@ -235,7 +312,13 @@ export function ReaderView({
             <span className="w-8 text-center font-mono tabular-nums">{fontSize}</span>
             <button
               type="button"
-              onClick={() => setFontSize((s) => Math.min(28, s + 1))}
+              onClick={() => {
+                const next = Math.min(28, fontSize + 1);
+                setFontSize(next);
+                if (activeBookId !== null && payload) {
+                  void loadChapter(activeBookId, payload.active_chapter.id, searchInput, layoutMode, theme, next);
+                }
+              }}
               className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50"
             >
               A+
@@ -346,7 +429,10 @@ export function ReaderView({
         </span>
         {payload && (
           <span className="tabular-nums">
-            Chapitre {payload.active_chapter.chapter_order} / {payload.chapters.length} ·{' '}
+            {effectiveLayout === 'fixed'
+              ? `Original / page fixe${payload.page_width && payload.page_height ? ` (${payload.page_width}×${payload.page_height}px)` : ''}`
+              : 'Texte adapté'}{' '}
+            · Chapitre {payload.active_chapter.chapter_order} / {payload.chapters.length} ·{' '}
             {payload.active_chapter.word_count.toLocaleString('fr-FR')} mots
           </span>
         )}

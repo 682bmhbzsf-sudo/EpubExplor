@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from .models import ChapterData, ExtractedBook
+from .models import ChapterData, ExtractedBook, ScanError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def utc_now_iso() -> str:
@@ -75,6 +75,28 @@ class DatabaseManager:
                     "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
                     (1, utc_now_iso()),
                 )
+            if current < 2:
+                self._apply_v2_schema(conn)
+                conn.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
+                    (2, utc_now_iso()),
+                )
+
+    def _apply_v2_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS scan_errors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scan_history_id INTEGER NOT NULL,
+                file_path TEXT NOT NULL,
+                message TEXT NOT NULL,
+                stage TEXT NOT NULL DEFAULT 'indexing',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (scan_history_id) REFERENCES scan_history(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_scan_errors_scan_id ON scan_errors(scan_history_id);
+            """
+        )
 
     def _apply_v1_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
@@ -568,6 +590,51 @@ class DatabaseManager:
             "SELECT * FROM scan_history ORDER BY started_at DESC, id DESC LIMIT ?;",
             (limit,),
         ).fetchall()
+        return [dict(r) for r in rows]
+
+    def record_scan_errors(self, scan_id: int, errors: List[ScanError]) -> None:
+        if not errors:
+            return
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT INTO scan_errors (scan_history_id, file_path, message, stage, created_at)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                [(scan_id, e.file_path, e.message, e.stage, now) for e in errors],
+            )
+
+    def list_scan_errors(
+        self,
+        scan_history_id: Optional[int] = None,
+        limit: int = 500,
+    ) -> List[Dict[str, Any]]:
+        if scan_history_id is not None:
+            rows = self._conn.execute(
+                """
+                SELECT e.id, e.scan_history_id, e.file_path, e.message, e.stage, e.created_at,
+                       s.volume_path
+                FROM scan_errors e
+                LEFT JOIN scan_history s ON s.id = e.scan_history_id
+                WHERE e.scan_history_id = ?
+                ORDER BY e.id ASC
+                LIMIT ?;
+                """,
+                (int(scan_history_id), limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT e.id, e.scan_history_id, e.file_path, e.message, e.stage, e.created_at,
+                       s.volume_path
+                FROM scan_errors e
+                LEFT JOIN scan_history s ON s.id = e.scan_history_id
+                ORDER BY e.id DESC
+                LIMIT ?;
+                """,
+                (limit,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     # ── Statistiques, maintenance et sauvegarde ───────────────────────────────

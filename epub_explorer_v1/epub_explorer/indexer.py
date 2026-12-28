@@ -12,7 +12,7 @@ from .database import DatabaseManager
 from .epub_detector import compute_sha256, safe_stat
 from .folder_crawler import CrawlController, FolderCrawler
 from .logging_utils import get_logger
-from .models import DiscoveredFile, ScanSummary
+from .models import DiscoveredFile, ScanError, ScanSummary
 
 logger = get_logger(__name__)
 
@@ -68,10 +68,12 @@ class LibraryIndexer:
 
         summary.discovered_count = len(discovered)
         summary.errors.extend(crawler.errors)
+        summary.error_details.extend(crawler.error_details)
         summary.error_count += len(crawler.errors)
 
         if controller and controller.is_cancelled:
             summary.status = "cancelled"
+            self.db.record_scan_errors(scan_id, summary.error_details)
             self.db.finish_scan_record(scan_id, summary.discovered_count, 0, summary.error_count, "cancelled")
             return summary
 
@@ -101,10 +103,12 @@ class LibraryIndexer:
             else:
                 summary.error_count += 1
                 summary.errors.append(f"{item.path} : {outcome}")
+                summary.error_details.append(ScanError(file_path=item.path, message=outcome, stage="indexing"))
 
         if summary.status != "cancelled":
             summary.missing_count = self.db.mark_missing_locations_in_root(root_str, seen_paths)
 
+        self.db.record_scan_errors(scan_id, summary.error_details)
         self.db.finish_scan_record(
             scan_id,
             summary.discovered_count,

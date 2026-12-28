@@ -1,4 +1,4 @@
-"""Traitement du texte HTML/XHTML, normalisation d'accents et génération d'extraits."""
+"""Traitement du texte HTML/XHTML, normalisation d'accents, assainissement et extraits."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from typing import List, Tuple
 
 try:
-    from bs4 import BeautifulSoup  # type: ignore
+    from bs4 import BeautifulSoup, NavigableString, Tag  # type: ignore
 
     HAS_BS4 = True
 except ImportError:
@@ -31,17 +31,53 @@ _BLOCK_TAGS = {
     "h5",
     "h6",
     "li",
+    "ul",
+    "ol",
     "tr",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
     "br",
     "hr",
     "blockquote",
     "pre",
     "dt",
     "dd",
+    "figure",
     "figcaption",
 }
 
-_SKIP_TAGS = {"script", "style", "noscript", "head", "svg", "iframe", "object", "embed"}
+_TABLE_CELL_TAGS = {"td", "th"}
+_SKIP_TAGS = {"script", "style", "noscript", "head", "svg", "iframe", "object", "embed", "title"}
+
+# Balises HTML non vides qui peuvent apparaître auto-fermées (<a id="x"/>) en XHTML
+# et qui casseraient l'arbre DOM en HTML5 si elles n'étaient pas développées.
+_NON_VOID_HTML_TAGS = (
+    "a|abbr|address|article|aside|b|bdi|bdo|blockquote|button|caption|cite|code|"
+    "colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|footer|"
+    "h1|h2|h3|h4|h5|h6|header|hgroup|i|ins|kbd|label|legend|li|main|mark|nav|"
+    "ol|p|pre|q|rp|rt|ruby|s|samp|section|small|span|strong|sub|summary|sup|"
+    "table|tbody|td|tfoot|th|thead|time|tr|u|ul|var|video|audio"
+)
+
+_SELF_CLOSING_NON_VOID_RE = re.compile(
+    rf"<({_NON_VOID_HTML_TAGS})(\s+(?:\"[^\"]*\"|'[^']*'|[^'\"/>])*)?\s*/>",
+    re.IGNORECASE,
+)
+
+# Découpe un document en segments (<svg>...</svg>, <style>...</style>, reste)
+_PROTECTED_BLOCK_RE = re.compile(
+    r"(<svg\b[^>]*>.*?</svg\s*>|<style\b[^>]*>.*?</style\s*>|<!--.*?-->)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# Cible les balises ouvrantes HTML pour supprimer uniquement les vrais attributs on*
+_OPEN_TAG_RE = re.compile(r"<([a-zA-Z][\w:-]*)(\s+(?:\"[^\"]*\"|'[^']*'|[^>])*)?>", re.DOTALL)
+_ON_EVENT_ATTR_RE = re.compile(
+    r"""\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+    re.IGNORECASE,
+)
 
 _WORD_RE = re.compile(r"\b[\wÀ-ÖØ-öø-ÿ'-]+\b", re.UNICODE)
 _MULTI_SPACE_RE = re.compile(r"[ \t\f\v\r\u00a0]+")
@@ -49,7 +85,7 @@ _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 
 
 class _FallbackTextExtractor(HTMLParser):
-    """Extracteur HTML de secours basé sur la bibliothèque standard Python."""
+    """Extracteur HTML respectueux des balises inline (sup, sub, span, em, strong...)."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -61,16 +97,35 @@ class _FallbackTextExtractor(HTMLParser):
         if t in _SKIP_TAGS:
             self._skip_depth += 1
             return
-        if self._skip_depth == 0 and t in _BLOCK_TAGS:
-            self._parts.append("\n\n" if t != "br" else "\n")
+        if self._skip_depth != 0:
+            return
+        if t == "br":
+            self._parts.append("\n")
+        elif t in _BLOCK_TAGS:
+            self._parts.append("\n\n")
+        elif t in _TABLE_CELL_TAGS:
+            self._parts.append(" ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if self._skip_depth != 0:
+            return
+        if t == "br":
+            self._parts.append("\n")
+        elif t == "hr":
+            self._parts.append("\n\n")
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
         if t in _SKIP_TAGS and self._skip_depth > 0:
             self._skip_depth -= 1
             return
-        if self._skip_depth == 0 and t in _BLOCK_TAGS:
+        if self._skip_depth != 0:
+            return
+        if t in _BLOCK_TAGS and t != "br":
             self._parts.append("\n\n")
+        elif t in _TABLE_CELL_TAGS:
+            self._parts.append(" ")
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth == 0 and data:
@@ -91,15 +146,50 @@ def normalize_for_match(text: str) -> str:
 
 
 def clean_extracted_text(raw_text: str) -> str:
-    """Normalise les espaces tout en préservant les paragraphes."""
+    """Normalise les espaces tout en préservant les paragraphes et les mots en ligne."""
     lines = [_MULTI_SPACE_RE.sub(" ", line).strip() for line in raw_text.splitlines()]
     joined = "\n".join(lines)
     joined = _MULTI_NEWLINE_RE.sub("\n\n", joined)
     return joined.strip()
 
 
+def _bs4_walk_text(node: object, parts: List[str]) -> None:
+    """Parcourt l'arbre BeautifulSoup en préservant les balises inline (H2O, XIVe, em, a...)."""
+    if isinstance(node, NavigableString):
+        text = str(node)
+        if text:
+            # Dans le HTML, les retours à la ligne simples au milieu d'un paragraphe sont des espaces.
+            parts.append(text.replace("\r\n", " ").replace("\n", " "))
+        return
+    if not isinstance(node, Tag):
+        return
+    tag_name = (node.name or "").lower()
+    if tag_name in _SKIP_TAGS:
+        return
+    if tag_name == "br":
+        parts.append("\n")
+        return
+    if tag_name == "hr":
+        parts.append("\n\n")
+        return
+    if tag_name in _BLOCK_TAGS:
+        parts.append("\n\n")
+        for child in node.children:
+            _bs4_walk_text(child, parts)
+        parts.append("\n\n")
+        return
+    if tag_name in _TABLE_CELL_TAGS:
+        parts.append(" ")
+        for child in node.children:
+            _bs4_walk_text(child, parts)
+        parts.append(" ")
+        return
+    for child in node.children:
+        _bs4_walk_text(child, parts)
+
+
 def extract_text_from_html(html_bytes: bytes | str) -> Tuple[str, str]:
-    """Extrait (texte_nettoye, titre_detecte) d'un chapitre XHTML/HTML."""
+    """Extrait (texte_nettoye, titre_detecte) d'un chapitre XHTML/HTML sans casser les balises inline."""
     if isinstance(html_bytes, bytes):
         content = _decode_html_bytes(html_bytes)
     else:
@@ -109,13 +199,21 @@ def extract_text_from_html(html_bytes: bytes | str) -> Tuple[str, str]:
 
     if HAS_BS4:
         soup = BeautifulSoup(content, "lxml" if _has_lxml() else "html.parser")
-        for tag in soup.find_all(list(_SKIP_TAGS)):
-            tag.decompose()
+        # Titre depuis h1/h2/h3 ou <title> avant suppression de <head>/<title>
         heading = soup.find(["h1", "h2", "h3", "title"])
         if heading:
-            detected_title = clean_extracted_text(heading.get_text(" ", strip=True))[:180]
-        raw_text = soup.get_text(separator="\n\n")
-        return clean_extracted_text(raw_text), detected_title
+            heading_parts: List[str] = []
+            for child in heading.children:
+                _bs4_walk_text(child, heading_parts)
+            detected_title = clean_extracted_text("".join(heading_parts))[:180].replace("\n", " ")
+
+        for tag in soup.find_all(list(_SKIP_TAGS)):
+            tag.decompose()
+
+        root = soup.body if soup.body is not None else soup
+        parts: List[str] = []
+        _bs4_walk_text(root, parts)
+        return clean_extracted_text("".join(parts)), detected_title
 
     # Fallback stdlib
     parser = _FallbackTextExtractor()
@@ -127,7 +225,7 @@ def extract_text_from_html(html_bytes: bytes | str) -> Tuple[str, str]:
         sub = _FallbackTextExtractor()
         sub.feed(title_match.group(1))
         sub.close()
-        detected_title = clean_extracted_text(sub.get_text())[:180]
+        detected_title = clean_extracted_text(sub.get_text())[:180].replace("\n", " ")
     return text, detected_title
 
 
@@ -258,43 +356,98 @@ def build_highlighted_snippet(
     return "".join(pieces), plain_excerpt, occurrence_count
 
 
+def expand_self_closing_html_tags(html_content: str) -> str:
+    """
+    Développe les balises XHTML auto-fermées non vides (<div/>, <a id="x"/>, <span/>)
+    en dehors de <svg>, <style> et des commentaires HTML pour préserver la mise en page HTML5.
+    """
+    chunks = _PROTECTED_BLOCK_RE.split(html_content)
+    for i in range(0, len(chunks), 2):
+        if chunks[i]:
+            chunks[i] = _SELF_CLOSING_NON_VOID_RE.sub(
+                lambda m: f"<{m.group(1)}{m.group(2) or ''}></{m.group(1)}>",
+                chunks[i],
+            )
+    return "".join(chunks)
+
+
+def sanitize_css_for_reader(css_text: str) -> str:
+    """
+    Assainit le CSS embarqué dans un EPUB tout en conservant intégralement
+    les règles de mise en page (position, transform, flex, grid, @font-face, @media).
+    """
+    if not css_text:
+        return ""
+    cleaned = css_text
+    # Supprimer les anciennes extensions exécutables IE / XBL
+    cleaned = re.sub(r"expression\s*\([^)]*\)", "none", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"-moz-binding\s*:[^;}\n]+;?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"behavior\s*:[^;}\n]+;?", "", cleaned, flags=re.IGNORECASE)
+    # Neutraliser les URLs réseau / javascript dans @import et url(...)
+    cleaned = re.sub(
+        r"@import\s+(?:url\(\s*)?['\"]?(?:https?:|//|file:|ftp:|javascript:)[^;}\n]+;?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"url\(\s*['\"]?\s*(?:https?:|//|file:|ftp:|javascript:|vbscript:)[^)]*\)",
+        "none",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned
+
+
 def sanitize_epub_html_for_reader(html_content: str) -> str:
     """
     Nettoie le contenu actif d'un XHTML EPUB (scripts, handlers inline, frames,
-    liens javascript:, balises réseau dangereuses) avant affichage dans le lecteur.
+    liens javascript:, URLs réseau) sans altérer les schémas SVG, styles ni la mise en page.
     """
-    # Supprimer balises actives
+    # Supprimer balises actives avec contenu
     cleaned = re.sub(
-        r"<\s*(script|iframe|frame|frameset|object|embed|applet|base|meta\s+http-equiv\s*=\s*['\"]?refresh)[^>]*>.*?</\s*\1\s*>",
+        r"<\s*(script|iframe|frame|frameset|object|embed|applet)\b[^>]*>.*?</\s*\1\s*>",
         "",
         html_content,
         flags=re.IGNORECASE | re.DOTALL,
     )
+    # Supprimer balises actives auto-fermées et <base> / <meta http-equiv="refresh">
     cleaned = re.sub(
-        r"<\s*(script|iframe|frame|object|embed|applet|base)[^>]*/?>",
+        r"<\s*(script|iframe|frame|object|embed|applet|base)\b[^>]*/?>",
         "",
         cleaned,
         flags=re.IGNORECASE,
     )
-    # Supprimer attributs d'événements on*
     cleaned = re.sub(
-        r"\s+on[a-z]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)",
+        r"<\s*meta\b[^>]*http-equiv\s*=\s*['\"]?\s*refresh\b[^>]*/?>",
         "",
         cleaned,
         flags=re.IGNORECASE,
     )
-    # Neutraliser les URLs javascript:, vbscript:
+    # Supprimer déclaration XML (gênante lorsqu'injectée en HTML5)
+    cleaned = re.sub(r"^\s*<\?xml[^>]*\?>", "", cleaned, flags=re.IGNORECASE)
+
+    # Supprimer attributs d'événements on* uniquement dans les balises ouvrantes
+    cleaned = _OPEN_TAG_RE.sub(
+        lambda m: f"<{m.group(1)}{_ON_EVENT_ATTR_RE.sub('', m.group(2))}>" if m.group(2) else m.group(0),
+        cleaned,
+    )
+
+    # Neutraliser les URLs javascript:, vbscript:, data:text/html
     cleaned = re.sub(
-        r"(href|src|action|xlink:href)\s*=\s*([\"'])\s*(?:javascript|vbscript|data:text/html):[^\"']*\2",
-        r'\1=\2#\2',
+        r"\b(href|src|action|xlink:href|formaction|poster)\s*=\s*([\"'])\s*(?:javascript|vbscript|data\s*:\s*text/html)[^\"']*\2",
+        r"\1=\2#\2",
         cleaned,
         flags=re.IGNORECASE,
     )
-    # Bloquer les URLs distantes externes dans img/link/src
+    # Bloquer les URLs distantes externes dans les balises <link>
     cleaned = re.sub(
-        r"(<link[^>]+href\s*=\s*[\"'])(?:https?:)?//[^\"']*([\"'])",
+        r"(<link\b[^>]*\bhref\s*=\s*[\"'])(?:https?:|//|file:|ftp:)[^\"']*([\"'])",
         r"\1#\2",
         cleaned,
         flags=re.IGNORECASE,
     )
+
+    # Développer les balises XHTML auto-fermées non vides hors <svg>/<style>
+    cleaned = expand_self_closing_html_tags(cleaned)
     return cleaned

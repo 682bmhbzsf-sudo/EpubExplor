@@ -11,10 +11,14 @@ from .config import ConfigManager
 from .database import DatabaseManager
 from .logging_utils import configure_logging
 from .ui.main_window import MainWindow
+from .ui.reader_widget import register_epub_url_scheme
 from .ui.theme import APP_STYLESHEET
 
 
 def main() -> int:
+    # Doit être enregistré avant la création de QApplication pour Qt WebEngine
+    register_epub_url_scheme()
+
     config_manager = ConfigManager()
     config = config_manager.load()
     config.ensure_directories()
