@@ -212,15 +212,21 @@ def main(argv: list[str] | None = None) -> int:
             locations = book.get("locations") or []
             available_loc = next((l for l in locations if Path(l["file_path"]).exists()), None)
             rendered = None
+            speech_text = ""
             if available_loc is not None:
                 try:
-                    rendered = EpubReaderService().load_chapter_html(
+                    svc = EpubReaderService()
+                    rendered = svc.load_chapter_html(
                         available_loc["file_path"],
                         target_ch["source_href"],
                         font_size=args.font_size,
                         theme=args.theme,
                         highlight_query=args.highlight,
                         layout_mode=args.layout_mode,
+                    )
+                    speech_text = svc.extract_chapter_plain_text(
+                        available_loc["file_path"],
+                        target_ch["source_href"],
                     )
                 except Exception:
                     rendered = None
@@ -237,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     "chapters": chapters,
                     "active_chapter": full_ch,
+                    "speech_text": speech_text or str((full_ch or {}).get("extracted_text") or ""),
                     "rendered_body_html": rendered["body_html"] if rendered else None,
                     "rendered_body_attrs": rendered.get("body_attrs", "") if rendered else "",
                     "rendered_css": rendered["css"] if rendered else "",

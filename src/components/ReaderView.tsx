@@ -147,9 +147,9 @@ export function ReaderView({
   const speechAvailable = WebSpeechEngine.isAvailable();
 
   const sentences = useMemo(() => {
-    const text = payload?.active_chapter?.extracted_text ?? '';
+    const text = payload?.speech_text || payload?.active_chapter?.extracted_text || '';
     return splitSentences(text);
-  }, [payload?.active_chapter?.extracted_text]);
+  }, [payload?.speech_text, payload?.active_chapter?.extracted_text]);
 
   const filteredVoices = useMemo(() => {
     const list =
@@ -311,7 +311,7 @@ export function ReaderView({
 
       if (autoAdvanceRef.current) {
         autoAdvanceRef.current = false;
-        const nextSentences = splitSentences(data.active_chapter.extracted_text);
+        const nextSentences = splitSentences(data.speech_text || data.active_chapter.extracted_text);
         if (nextSentences.length > 0) {
           startReadingAt(0, nextSentences);
         }

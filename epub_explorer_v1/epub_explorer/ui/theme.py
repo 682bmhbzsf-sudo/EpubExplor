@@ -55,6 +55,11 @@ QPushButton#PrimaryButton {
 QPushButton#PrimaryButton:hover {
     background-color: #173C4A;
 }
+QPushButton#IconButton {
+    padding: 4px 0px;
+    min-width: 0px;
+    font-size: 14px;
+}
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QListWidget, QTableWidget {
     background-color: #FFFFFF;
     border: 1px solid #D5DAE0;

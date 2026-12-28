@@ -407,6 +407,25 @@ class TestEpubExplorer(unittest.TestCase):
         self.assertIn("--length_scale", pip_cmd)
         self.assertGreater(estimate_sentence_duration_s(sents[0].text, speed=1.0), 0.5)
 
+        # Régression crénage InDesign (<span>gl</span><span>aciai</span><span>re</span>) :
+        # les mots doivent rester entiers et non découpés en syllabes.
+        kerning_epub = self.tmp_dir / "kerning.epub"
+        kerning_xhtml = (
+            "<html><body>"
+            "<p>Le Quaternaire : une alternance de "
+            "<span>gl</span><span>aciai</span><span>res</span> et "
+            "<span>d’inter</span><span>gl</span><span>aciai</span><span>res</span>.</p>"
+            "</body></html>"
+        )
+        with zipfile.ZipFile(kerning_epub, "w") as zf:
+            zf.writestr("OEBPS/ch1.xhtml", kerning_xhtml)
+        clean_speech = EpubReaderService().extract_chapter_plain_text(kerning_epub, "OEBPS/ch1.xhtml")
+        self.assertIn("glaciaires", clean_speech)
+        self.assertIn("d’interglaciaires", clean_speech)
+        kerning_sents = split_sentences(clean_speech)
+        self.assertEqual(len(kerning_sents), 1)
+        self.assertIn("glaciaires", kerning_sents[0].text)
+
 
 if __name__ == "__main__":
     unittest.main()

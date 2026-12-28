@@ -178,6 +178,7 @@ export interface ReaderPayload {
   rendered_body_attrs?: string;
   rendered_css: string;
   rendered_reader_css?: string;
+  speech_text?: string;
   is_fixed_layout?: boolean;
   effective_layout?: 'fixed' | 'reflowable';
   page_width?: number | null;

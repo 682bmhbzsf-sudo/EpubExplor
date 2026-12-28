@@ -281,9 +281,9 @@ class ReaderWidget(QWidget):
         header_row.addWidget(self.title_label, 1)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Rechercher dans ce livre…")
-        self.search_input.setMinimumWidth(180)
-        self.search_input.setMaximumWidth(250)
+        self.search_input.setPlaceholderText("Rechercher dans le livre…")
+        self.search_input.setMinimumWidth(205)
+        self.search_input.setMaximumWidth(260)
         self.search_input.returnPressed.connect(self._on_in_book_search)
         header_row.addWidget(self.search_input)
 
@@ -329,7 +329,8 @@ class ReaderWidget(QWidget):
         controls_row.addWidget(self.font_spin)
 
         self.zoom_out_btn = QPushButton("−")
-        self.zoom_out_btn.setFixedWidth(30)
+        self.zoom_out_btn.setObjectName("IconButton")
+        self.zoom_out_btn.setFixedWidth(36)
         self.zoom_out_btn.setToolTip("Réduire le zoom")
         self.zoom_out_btn.clicked.connect(lambda: self._adjust_zoom(-10))
         controls_row.addWidget(self.zoom_out_btn)
@@ -340,7 +341,8 @@ class ReaderWidget(QWidget):
         controls_row.addWidget(self.zoom_fit_btn)
 
         self.zoom_in_btn = QPushButton("+")
-        self.zoom_in_btn.setFixedWidth(30)
+        self.zoom_in_btn.setObjectName("IconButton")
+        self.zoom_in_btn.setFixedWidth(36)
         self.zoom_in_btn.setToolTip("Agrandir le zoom")
         self.zoom_in_btn.clicked.connect(lambda: self._adjust_zoom(10))
         controls_row.addWidget(self.zoom_in_btn)
@@ -360,7 +362,8 @@ class ReaderWidget(QWidget):
         tts_row.setSpacing(6)
 
         self.tts_prev_btn = QPushButton("⏮")
-        self.tts_prev_btn.setFixedWidth(34)
+        self.tts_prev_btn.setObjectName("IconButton")
+        self.tts_prev_btn.setFixedWidth(38)
         self.tts_prev_btn.setToolTip("Phrase précédente")
         self.tts_prev_btn.clicked.connect(self._tts_prev_sentence)
         tts_row.addWidget(self.tts_prev_btn)
@@ -371,14 +374,16 @@ class ReaderWidget(QWidget):
         tts_row.addWidget(self.tts_play_btn)
 
         self.tts_stop_btn = QPushButton("⏹")
-        self.tts_stop_btn.setFixedWidth(34)
+        self.tts_stop_btn.setObjectName("IconButton")
+        self.tts_stop_btn.setFixedWidth(38)
         self.tts_stop_btn.setToolTip("Arrêter la lecture audio")
         self.tts_stop_btn.setEnabled(False)
         self.tts_stop_btn.clicked.connect(self._tts_stop)
         tts_row.addWidget(self.tts_stop_btn)
 
         self.tts_next_btn = QPushButton("⏭")
-        self.tts_next_btn.setFixedWidth(34)
+        self.tts_next_btn.setObjectName("IconButton")
+        self.tts_next_btn.setFixedWidth(38)
         self.tts_next_btn.setToolTip("Phrase suivante")
         self.tts_next_btn.clicked.connect(self._tts_next_sentence)
         tts_row.addWidget(self.tts_next_btn)
@@ -401,7 +406,8 @@ class ReaderWidget(QWidget):
         tts_row.addWidget(self.tts_voice_combo, 1)
 
         self.tts_refresh_btn = QPushButton("↻")
-        self.tts_refresh_btn.setFixedWidth(32)
+        self.tts_refresh_btn.setObjectName("IconButton")
+        self.tts_refresh_btn.setFixedWidth(36)
         self.tts_refresh_btn.setToolTip("Actualiser la liste des voix locales")
         self.tts_refresh_btn.clicked.connect(self._refresh_voices)
         tts_row.addWidget(self.tts_refresh_btn)
@@ -532,9 +538,18 @@ class ReaderWidget(QWidget):
     def _current_speed(self) -> float:
         return float(self.tts_speed_combo.currentData() or 1.0)
 
-    def _load_chapter_sentences(self, chapter_id: int) -> None:
-        full_ch = self.db.get_chapter(chapter_id)
-        raw_text = str((full_ch or {}).get("extracted_text") or "")
+    def _load_chapter_sentences(self, chapter_id: int, source_href: str = "") -> None:
+        # Lire en priorité le XHTML source réel pour éviter les mots coupés présents
+        # dans des bases indexées avant la correction de l'extraction inline (<span>/<sup>/<sub>).
+        raw_text = ""
+        if self._epub_path and source_href:
+            try:
+                raw_text = self.service.extract_chapter_plain_text(self._epub_path, source_href)
+            except Exception:
+                raw_text = ""
+        if not raw_text:
+            full_ch = self.db.get_chapter(chapter_id)
+            raw_text = str((full_ch or {}).get("extracted_text") or "")
         self._sentences = split_sentences(raw_text)
         self._active_sentence_index = 0
 
@@ -761,7 +776,7 @@ class ReaderWidget(QWidget):
         chapter_id = int(ch["id"])
         source_href = str(ch["source_href"])
         self.db.record_reading_position(self._book_id, chapter_id, 0.0)
-        self._load_chapter_sentences(chapter_id)
+        self._load_chapter_sentences(chapter_id, source_href)
 
         if self.web_view is not None and self._scheme_handler is not None and self._epub_path:
             try:
@@ -888,7 +903,7 @@ class ReaderWidget(QWidget):
                 self.toc_list.blockSignals(True)
                 self.toc_list.setCurrentRow(idx)
                 self.toc_list.blockSignals(False)
-                self._load_chapter_sentences(int(ch["id"]))
+                self._load_chapter_sentences(int(ch["id"]), str(ch["source_href"]))
                 self.db.record_reading_position(self._book_id, int(ch["id"]), 0.0)  # type: ignore[arg-type]
                 self.prev_btn.setEnabled(idx > 0)
                 self.next_btn.setEnabled(idx < len(self._chapters) - 1)

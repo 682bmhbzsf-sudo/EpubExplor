@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from .epub_detector import is_safe_zip_member_path
-from .text_processor import sanitize_css_for_reader, sanitize_epub_html_for_reader
+from .text_processor import extract_text_from_html, sanitize_css_for_reader, sanitize_epub_html_for_reader
 
 # S'assurer que les types MIME courants dans les EPUB 2/3 sont toujours connus sur Debian
 mimetypes.add_type("application/font-woff", ".woff")
@@ -824,6 +824,30 @@ class EpubReaderService:
                 svg_text = sanitize_epub_html_for_reader(raw_bytes.decode("utf-8", errors="replace"))
                 return svg_text.encode("utf-8"), "image/svg+xml; charset=utf-8", {}
             return raw_bytes, mime, {}
+
+    def extract_chapter_plain_text(
+        self,
+        epub_path: str | Path,
+        source_href: str,
+    ) -> str:
+        """
+        Extrait le texte propre d'un chapitre directement depuis l'archive EPUB
+        en préservant les balises inline (<span> de crénage InDesign, <sup>, <sub>, <em>).
+        """
+        path = Path(epub_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Fichier EPUB inaccessible : {path}")
+        if not is_safe_zip_member_path(source_href):
+            raise ValueError("Chemin de chapitre refusé pour des raisons de sécurité.")
+
+        with zipfile.ZipFile(path, "r") as zf:
+            names_map, lower_map = self._build_archive_maps(zf)
+            member = names_map.get(source_href) or lower_map.get(source_href.lower())
+            if not member:
+                raise FileNotFoundError(f"Chapitre introuvable dans l'archive : {source_href}")
+            raw_bytes = zf.read(member)
+            clean_text, _title = extract_text_from_html(raw_bytes)
+            return clean_text
 
     def _resolve_relative(
         self,
