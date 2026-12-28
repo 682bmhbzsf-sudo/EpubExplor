@@ -1,6 +1,32 @@
-import {useEffect, useMemo, useState, type FormEvent} from 'react';
-import {Bookmark, ChevronLeft, ChevronRight, Maximize2, Minimize2, Search, Check} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {
+  Bookmark,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Headphones,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  SkipBack,
+  SkipForward,
+  Square,
+  Volume2,
+} from 'lucide-react';
 import {api} from '../api';
+import {splitSentences} from '../lib/sentences';
+import {
+  WebSpeechEngine,
+  cleanVoiceName,
+  pickBestVoiceForLang,
+  qualityLabel,
+  qualityRank,
+  voiceQuality,
+  type TTSState,
+} from '../tts/WebSpeechEngine';
 import type {BookRecord, ReaderPayload} from '../types';
 
 interface ReaderViewProps {
@@ -14,6 +40,7 @@ interface ReaderViewProps {
 
 type ReaderTheme = 'paper' | 'sepia' | 'dark';
 type LayoutMode = 'auto' | 'original' | 'reflowable';
+type ViewMode = 'epub' | 'audio';
 
 function escapeHtmlText(value: string): string {
   return value
@@ -97,12 +124,93 @@ export function ReaderView({
   const [fontSize, setFontSize] = useState(17);
   const [theme, setTheme] = useState<ReaderTheme>('paper');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('auto');
+  const [viewMode, setViewMode] = useState<ViewMode>('epub');
   const [highlight, setHighlight] = useState(initialHighlight);
   const [searchInput, setSearchInput] = useState(initialHighlight);
   const [fullscreen, setFullscreen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [favSaved, setFavSaved] = useState(false);
+
+  // État TTS Web Speech API (repris de LibreLector)
+  const ttsEngineRef = useRef<WebSpeechEngine | null>(null);
+  const sentenceRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const autoAdvanceRef = useRef(false);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [ttsLang, setTtsLang] = useState<string>('fr');
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
+  const [ttsSpeed, setTtsSpeed] = useState<number>(1.0);
+  const [ttsState, setTtsState] = useState<TTSState>('idle');
+  const [activeSentenceIndex, setActiveSentenceIndex] = useState<number>(0);
+  const [ttsError, setTtsError] = useState<string | null>(null);
+
+  const speechAvailable = WebSpeechEngine.isAvailable();
+
+  const sentences = useMemo(() => {
+    const text = payload?.active_chapter?.extracted_text ?? '';
+    return splitSentences(text);
+  }, [payload?.active_chapter?.extracted_text]);
+
+  const filteredVoices = useMemo(() => {
+    const list =
+      ttsLang === 'all'
+        ? [...voices]
+        : voices.filter((v) => v.lang.toLowerCase().startsWith(ttsLang.toLowerCase()));
+    const source = list.length > 0 ? list : [...voices];
+    return source.sort((a, b) => {
+      const diff = qualityRank(b) - qualityRank(a);
+      if (diff !== 0) return diff;
+      const aFr = a.lang.toLowerCase() === 'fr-fr' ? 0 : 1;
+      const bFr = b.lang.toLowerCase() === 'fr-fr' ? 0 : 1;
+      if (aFr !== bFr) return aFr - bFr;
+      return a.name.localeCompare(b.name, 'fr');
+    });
+  }, [voices, ttsLang]);
+
+  function refreshVoices() {
+    if (!WebSpeechEngine.isAvailable()) return;
+    const loaded = WebSpeechEngine.getVoices();
+    setVoices(loaded);
+    if (loaded.length > 0) {
+      setSelectedVoiceURI((prev) => {
+        if (prev && loaded.some((v) => v.voiceURI === prev)) return prev;
+        return pickBestVoiceForLang(loaded, ttsLang)?.voiceURI ?? loaded[0].voiceURI;
+      });
+    }
+  }
+
+  useEffect(() => {
+    if (!ttsEngineRef.current) {
+      ttsEngineRef.current = new WebSpeechEngine();
+    }
+    refreshVoices();
+    if (WebSpeechEngine.isAvailable()) {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+    }
+    return () => {
+      if (WebSpeechEngine.isAvailable()) {
+        window.speechSynthesis.removeEventListener('voiceschanged', refreshVoices);
+      }
+      ttsEngineRef.current?.stop();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Recalculer automatiquement la meilleure voix lorsqu'on change la langue
+  useEffect(() => {
+    if (voices.length === 0) return;
+    const best = pickBestVoiceForLang(voices, ttsLang);
+    if (best) setSelectedVoiceURI(best.voiceURI);
+  }, [ttsLang, voices]);
+
+  // Défilement doux automatique vers la phrase active en temps réel
+  useEffect(() => {
+    if (viewMode !== 'audio') return;
+    const el = sentenceRefs.current.get(activeSentenceIndex);
+    if (el) {
+      el.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }
+  }, [activeSentenceIndex, viewMode]);
 
   useEffect(() => {
     if (initialBookId !== null) {
@@ -115,6 +223,64 @@ export function ReaderView({
     setSearchInput(initialHighlight);
   }, [initialHighlight]);
 
+  const currentIdx = useMemo(() => {
+    if (!payload) return -1;
+    return payload.chapters.findIndex((c) => c.id === payload.active_chapter.id);
+  }, [payload]);
+
+  function stopTts() {
+    autoAdvanceRef.current = false;
+    ttsEngineRef.current?.stop();
+    setTtsState('stopped');
+  }
+
+  function startReadingAt(startIdx: number, customSentences = sentences) {
+    if (!speechAvailable) {
+      setTtsError('La synthèse vocale Web Speech API n’est pas disponible dans ce navigateur.');
+      return;
+    }
+    if (customSentences.length === 0) return;
+    setTtsError(null);
+    setViewMode('audio');
+    const safeIdx = Math.max(0, Math.min(startIdx, customSentences.length - 1));
+    setActiveSentenceIndex(safeIdx);
+
+    const engine = ttsEngineRef.current ?? new WebSpeechEngine();
+    ttsEngineRef.current = engine;
+    engine.onSentence = (idx) => setActiveSentenceIndex(idx);
+    engine.onStateChange = (s) => setTtsState(s);
+    engine.onFinished = () => {
+      if (payload && currentIdx >= 0 && currentIdx < payload.chapters.length - 1 && activeBookId !== null) {
+        autoAdvanceRef.current = true;
+        void loadChapter(activeBookId, payload.chapters[currentIdx + 1].id, searchInput);
+      }
+    };
+
+    void engine
+      .speak(
+        customSentences.map((s) => s.text),
+        safeIdx,
+        ttsSpeed,
+        selectedVoiceURI,
+        1,
+      )
+      .catch((err) => {
+        setTtsError(err instanceof Error ? err.message : 'Erreur de lecture vocale.');
+      });
+  }
+
+  function togglePlayPause() {
+    if (ttsState === 'playing') {
+      ttsEngineRef.current?.pause();
+      return;
+    }
+    if (ttsState === 'paused') {
+      ttsEngineRef.current?.resume();
+      return;
+    }
+    startReadingAt(activeSentenceIndex);
+  }
+
   async function loadChapter(
     bookId: number,
     chapterId?: number,
@@ -123,6 +289,9 @@ export function ReaderView({
     nextTheme: ReaderTheme = theme,
     nextFontSize: number = fontSize,
   ) {
+    if (!autoAdvanceRef.current) {
+      ttsEngineRef.current?.stop();
+    }
     setLoading(true);
     setError(null);
     try {
@@ -135,10 +304,20 @@ export function ReaderView({
         layoutMode: nextLayoutMode,
       });
       setPayload(data);
+      setActiveSentenceIndex(0);
       const cid = data.active_chapter.id;
       await api.saveReadingPosition(bookId, cid, 0.1);
       onHistoryUpdated();
+
+      if (autoAdvanceRef.current) {
+        autoAdvanceRef.current = false;
+        const nextSentences = splitSentences(data.active_chapter.extracted_text);
+        if (nextSentences.length > 0) {
+          startReadingAt(0, nextSentences);
+        }
+      }
     } catch (err) {
+      autoAdvanceRef.current = false;
       setError(err instanceof Error ? err.message : 'Erreur d’ouverture du chapitre.');
     } finally {
       setLoading(false);
@@ -151,11 +330,6 @@ export function ReaderView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBookId, initialChapterId]);
-
-  const currentIdx = useMemo(() => {
-    if (!payload) return -1;
-    return payload.chapters.findIndex((c) => c.id === payload.active_chapter.id);
-  }, [payload]);
 
   const effectiveLayout: 'fixed' | 'reflowable' =
     layoutMode === 'original'
@@ -204,7 +378,9 @@ export function ReaderView({
 
   async function handleSaveFavorite() {
     if (!payload) return;
-    const excerpt = payload.active_chapter.extracted_text.slice(0, 240);
+    const excerpt =
+      sentences[activeSentenceIndex]?.text.slice(0, 240) ||
+      payload.active_chapter.extracted_text.slice(0, 240);
     await api.addFavorite(payload.book.id, payload.active_chapter.id, excerpt);
     setFavSaved(true);
     onFavoriteAdded();
@@ -219,19 +395,28 @@ export function ReaderView({
     );
   }
 
+  const audioSurfaceClass =
+    theme === 'dark'
+      ? 'bg-[#161A20] text-[#E6E4DF]'
+      : theme === 'sepia'
+        ? 'bg-[#F4EDE1] text-[#2F261D]'
+        : 'bg-[#FCFBFA] text-[#1F2328]';
+
   return (
     <div
       className={
         fullscreen
           ? 'fixed inset-0 z-50 flex flex-col bg-[#F5F6F8] p-4'
-          : 'mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-3'
+          : 'mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-2.5'
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+      {/* Barre principale de lecture */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-3">
           <select
             value={activeBookId ?? ''}
             onChange={(e) => {
+              stopTts();
               const id = Number(e.target.value);
               setActiveBookId(id);
               void loadChapter(id, undefined, '');
@@ -345,9 +530,138 @@ export function ReaderView({
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
-          {error}
+      {/* Barre de lecture audio française (Web Speech API, inspirée de LibreLector) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Volume2 className="mr-1 h-4 w-4 text-[#1F4E5F]" />
+          <button
+            type="button"
+            title="Phrase précédente"
+            disabled={sentences.length === 0}
+            onClick={() => {
+              const target = Math.max(0, activeSentenceIndex - 1);
+              if (ttsState === 'playing' || ttsState === 'paused') startReadingAt(target);
+              else setActiveSentenceIndex(target);
+            }}
+            className="rounded border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <SkipBack className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!speechAvailable || sentences.length === 0}
+            onClick={togglePlayPause}
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#173C4A] disabled:opacity-45"
+          >
+            {ttsState === 'playing' ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {ttsState === 'playing' ? 'Pause' : ttsState === 'paused' ? 'Reprendre' : 'Lire'}
+          </button>
+
+          <button
+            type="button"
+            title="Arrêter"
+            disabled={ttsState !== 'playing' && ttsState !== 'paused'}
+            onClick={stopTts}
+            className="rounded border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <Square className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Phrase suivante"
+            disabled={sentences.length === 0}
+            onClick={() => {
+              const target = Math.min(sentences.length - 1, activeSentenceIndex + 1);
+              if (ttsState === 'playing' || ttsState === 'paused') startReadingAt(target);
+              else setActiveSentenceIndex(target);
+            }}
+            className="rounded border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <SkipForward className="h-3.5 w-3.5" />
+          </button>
+
+          <select
+            aria-label="Langue des voix"
+            value={ttsLang}
+            onChange={(e) => setTtsLang(e.target.value)}
+            className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+          >
+            <option value="fr">Français</option>
+            <option value="en">Anglais</option>
+            <option value="es">Espagnol</option>
+            <option value="de">Allemand</option>
+            <option value="it">Italien</option>
+            <option value="all">Toutes langues</option>
+          </select>
+
+          <select
+            aria-label="Voix système"
+            value={selectedVoiceURI}
+            onChange={(e) => setSelectedVoiceURI(e.target.value)}
+            className="max-w-[260px] truncate rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+          >
+            {filteredVoices.length === 0 ? (
+              <option value="">Aucune voix navigateur détectée</option>
+            ) : (
+              filteredVoices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI}>
+                  {cleanVoiceName(v.name)} · {v.lang} ({qualityLabel(voiceQuality(v))})
+                </option>
+              ))
+            )}
+          </select>
+
+          <button
+            type="button"
+            title="Actualiser les voix"
+            onClick={refreshVoices}
+            className="rounded border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+
+          <select
+            aria-label="Vitesse de lecture"
+            value={ttsSpeed}
+            onChange={(e) => setTtsSpeed(Number(e.target.value))}
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs tabular-nums text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+          >
+            {[0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0].map((val) => (
+              <option key={val} value={val}>
+                {val}×
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center gap-1 rounded-md bg-slate-100 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setViewMode('epub')}
+            className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+              viewMode === 'epub' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Vue EPUB
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('audio')}
+            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+              viewMode === 'audio' ? 'bg-white text-[#1F4E5F] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Headphones className="h-3.5 w-3.5" />
+            Suivi phrase ({sentences.length})
+          </button>
+        </div>
+      </div>
+
+      {(error || ttsError) && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-800">
+          {error || ttsError}
         </div>
       )}
 
@@ -364,6 +678,7 @@ export function ReaderView({
                   key={ch.id}
                   type="button"
                   onClick={() => {
+                    stopTts();
                     if (activeBookId !== null) void loadChapter(activeBookId, ch.id, searchInput);
                   }}
                   className={`block w-full rounded-md px-3 py-2 text-left text-xs transition-colors ${
@@ -383,6 +698,7 @@ export function ReaderView({
               type="button"
               disabled={!payload || currentIdx <= 0}
               onClick={() => {
+                stopTts();
                 if (payload && currentIdx > 0 && activeBookId !== null) {
                   void loadChapter(activeBookId, payload.chapters[currentIdx - 1].id, searchInput);
                 }
@@ -396,6 +712,7 @@ export function ReaderView({
               type="button"
               disabled={!payload || currentIdx < 0 || currentIdx >= payload.chapters.length - 1}
               onClick={() => {
+                stopTts();
                 if (payload && currentIdx < payload.chapters.length - 1 && activeBookId !== null) {
                   void loadChapter(activeBookId, payload.chapters[currentIdx + 1].id, searchInput);
                 }
@@ -414,18 +731,66 @@ export function ReaderView({
               Chargement du chapitre…
             </div>
           )}
-          <iframe
-            title={payload?.active_chapter.chapter_title ?? 'Lecteur EPUB sécurisé'}
-            sandbox=""
-            srcDoc={srcDoc}
-            className="h-full w-full border-0"
-          />
+
+          {viewMode === 'audio' ? (
+            <div className={`h-full overflow-y-auto px-6 py-8 sm:px-10 ${audioSurfaceClass}`}>
+              <div className="mx-auto max-w-3xl space-y-2">
+                <h2 className="mb-4 text-lg font-semibold">
+                  {payload?.active_chapter.chapter_title}
+                </h2>
+                <p className="mb-5 text-xs opacity-65">
+                  Cliquez sur n&apos;importe quelle phrase pour démarrer ou reprendre la lecture à cet endroit exact.
+                </p>
+                {sentences.map((sent) => {
+                  const isActive = sent.index === activeSentenceIndex;
+                  return (
+                    <button
+                      key={sent.index}
+                      ref={(el) => {
+                        if (el) sentenceRefs.current.set(sent.index, el);
+                        else sentenceRefs.current.delete(sent.index);
+                      }}
+                      type="button"
+                      onClick={() => startReadingAt(sent.index)}
+                      style={{fontSize: `${fontSize}px`, lineHeight: 1.68}}
+                      className={`block w-full rounded-lg px-3.5 py-2 text-left font-serif transition-colors ${
+                        isActive
+                          ? 'bg-amber-200/90 text-slate-950 shadow-xs ring-1 ring-amber-400/70'
+                          : theme === 'dark'
+                            ? 'hover:bg-white/5'
+                            : 'hover:bg-slate-900/5'
+                      }`}
+                    >
+                      <span className="mr-2 font-mono text-[11px] opacity-45 tabular-nums">
+                        {sent.index + 1}
+                      </span>
+                      {sent.text}
+                    </button>
+                  );
+                })}
+                {sentences.length === 0 && (
+                  <div className="py-10 text-center text-sm opacity-60">
+                    Aucune phrase exploitable dans ce chapitre.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <iframe
+              title={payload?.active_chapter.chapter_title ?? 'Lecteur EPUB sécurisé'}
+              sandbox=""
+              srcDoc={srcDoc}
+              className="h-full w-full border-0"
+            />
+          )}
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <span>
-          Contenu EPUB affiché dans un bac à sable strict (JavaScript désactivé, requêtes réseau externes bloquées).
+          {viewMode === 'audio'
+            ? `Lecture synchronisée · Phrase ${sentences.length > 0 ? activeSentenceIndex + 1 : 0} / ${sentences.length} (voix système du navigateur)`
+            : 'Contenu EPUB affiché dans un bac à sable strict (JavaScript désactivé, requêtes réseau externes bloquées).'}
         </span>
         {payload && (
           <span className="tabular-nums">

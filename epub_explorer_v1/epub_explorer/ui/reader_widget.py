@@ -1,9 +1,12 @@
-"""Lecteur EPUB intégré sécurisé (Qt WebEngine avec schéma local `epub://`, repli QTextBrowser).
+"""Lecteur EPUB intégré sécurisé (Qt WebEngine `epub://`, repli QTextBrowser) + Lecture audio TTS locale.
 
-JavaScript reste désactivé, les requêtes réseau distantes sont bloquées et aucun
-accès arbitraire aux fichiers locaux n'est autorisé. Le schéma `epub://` diffuse
-directement les chapitres, CSS, polices, SVG et images depuis l'archive ZIP sans
-la limite de 2 Mo de QWebEngineView.setHtml().
+- JavaScript reste désactivé, les requêtes réseau distantes sont bloquées et aucun
+  accès arbitraire aux fichiers locaux n'est autorisé.
+- Le schéma `epub://` diffuse directement chapitres, CSS, polices, SVG et images
+  depuis l'archive ZIP sans la limite de 2 Mo de QWebEngineView.setHtml().
+- La lecture audio hors ligne réutilise l'approche LibreLector : Piper TTS (voix neuronales
+  `.onnx`), Speech Dispatcher (`spd-say`) et eSpeak NG, avec sélection automatique de la
+  meilleure voix française et surlignage synchronisé phrase par phrase en temps réel.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtGui import QColor, QResizeEvent, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -28,12 +31,21 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QTextBrowser,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from ..database import DatabaseManager
 from ..reader_service import EpubReaderService
+from ..tts_engine import (
+    LocalTTSPlayer,
+    Sentence,
+    TTSVoice,
+    discover_local_voices,
+    pick_best_voice,
+    split_sentences,
+)
 
 EPUB_SCHEME = b"epub"
 EPUB_SCHEME_STR = "epub"
@@ -182,7 +194,6 @@ if HAS_WEBENGINE:
             buf = QBuffer(job)
             buf.setData(data)
             buf.open(QIODevice.OpenModeFlag.ReadOnly)
-            # Retirer le charset éventuel pour contentType car Qt attend le MIME brut
             clean_mime = mime.split(";", 1)[0].strip().encode("ascii")
             job.reply(clean_mime, buf)
 
@@ -204,10 +215,16 @@ if HAS_WEBENGINE:
 
 
 class ReaderWidget(QWidget):
-    """Lecteur EPUB indépendant du moteur de recherche avec mode Original (atlas/schémas) et Adapté."""
+    """Lecteur EPUB indépendant du moteur de recherche avec mode Original/Adapté et lecture audio TTS."""
 
     favorite_requested = Signal(int, int, str)
     fullscreen_toggled = Signal(bool)
+
+    # Signaux internes thread-safe pour les callbacks TTS hors thread GUI
+    _tts_sentence_sig = Signal(int)
+    _tts_state_sig = Signal(str)
+    _tts_finished_sig = Signal()
+    _tts_error_sig = Signal(str)
 
     def __init__(self, db: DatabaseManager, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -230,12 +247,30 @@ class ReaderWidget(QWidget):
         self._scheme_handler = None
         self._interceptor = None
 
+        # État TTS & suivi synchronisé phrase par phrase
+        self._tts_player = LocalTTSPlayer()
+        self._tts_player.on_sentence = self._tts_sentence_sig.emit
+        self._tts_player.on_state = self._tts_state_sig.emit
+        self._tts_player.on_finished = self._tts_finished_sig.emit
+        self._tts_player.on_error = self._tts_error_sig.emit
+
+        self._all_voices: List[TTSVoice] = []
+        self._sentences: List[Sentence] = []
+        self._active_sentence_index: int = 0
+        self._auto_advance_tts: bool = False
+
+        self._tts_sentence_sig.connect(self._on_tts_sentence)
+        self._tts_state_sig.connect(self._on_tts_state)
+        self._tts_finished_sig.connect(self._on_tts_finished)
+        self._tts_error_sig.connect(self._on_tts_error)
+
         self._build_ui()
+        self._refresh_voices()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root.setSpacing(6)
 
         # Ligne 1 : Titre tronqué proprement + recherche + favori + plein écran
         header_row = QHBoxLayout()
@@ -261,7 +296,7 @@ class ReaderWidget(QWidget):
         header_row.addWidget(self.fs_btn)
         root.addLayout(header_row)
 
-        # Ligne 2 : Navigation + Mode de mise en page + Taille / Zoom + Thème
+        # Ligne 2 : Navigation + Mise en page + Taille/Zoom + Thème
         controls_row = QHBoxLayout()
         controls_row.setSpacing(6)
 
@@ -320,6 +355,73 @@ class ReaderWidget(QWidget):
         controls_row.addStretch(1)
         root.addLayout(controls_row)
 
+        # Ligne 3 : Barre de lecture audio hors ligne (inspirée de LibreLector)
+        tts_row = QHBoxLayout()
+        tts_row.setSpacing(6)
+
+        self.tts_prev_btn = QPushButton("⏮")
+        self.tts_prev_btn.setFixedWidth(34)
+        self.tts_prev_btn.setToolTip("Phrase précédente")
+        self.tts_prev_btn.clicked.connect(self._tts_prev_sentence)
+        tts_row.addWidget(self.tts_prev_btn)
+
+        self.tts_play_btn = QPushButton("▶ Lire à voix haute")
+        self.tts_play_btn.setObjectName("PrimaryButton")
+        self.tts_play_btn.clicked.connect(self._tts_toggle_play_pause)
+        tts_row.addWidget(self.tts_play_btn)
+
+        self.tts_stop_btn = QPushButton("⏹")
+        self.tts_stop_btn.setFixedWidth(34)
+        self.tts_stop_btn.setToolTip("Arrêter la lecture audio")
+        self.tts_stop_btn.setEnabled(False)
+        self.tts_stop_btn.clicked.connect(self._tts_stop)
+        tts_row.addWidget(self.tts_stop_btn)
+
+        self.tts_next_btn = QPushButton("⏭")
+        self.tts_next_btn.setFixedWidth(34)
+        self.tts_next_btn.setToolTip("Phrase suivante")
+        self.tts_next_btn.clicked.connect(self._tts_next_sentence)
+        tts_row.addWidget(self.tts_next_btn)
+
+        self.tts_lang_combo = QComboBox()
+        self.tts_lang_combo.addItem("Français", "fr")
+        self.tts_lang_combo.addItem("Anglais", "en")
+        self.tts_lang_combo.addItem("Espagnol", "es")
+        self.tts_lang_combo.addItem("Allemand", "de")
+        self.tts_lang_combo.addItem("Italien", "it")
+        self.tts_lang_combo.addItem("Toutes langues", "all")
+        self.tts_lang_combo.setToolTip("Filtrer les voix système par langue")
+        self.tts_lang_combo.currentIndexChanged.connect(self._populate_voices_for_lang)
+        tts_row.addWidget(self.tts_lang_combo)
+
+        self.tts_voice_combo = QComboBox()
+        self.tts_voice_combo.setMinimumWidth(210)
+        self.tts_voice_combo.setMaximumWidth(340)
+        self.tts_voice_combo.setToolTip("Meilleure voix hors ligne détectée automatiquement (Piper > Speech Dispatcher > eSpeak)")
+        tts_row.addWidget(self.tts_voice_combo, 1)
+
+        self.tts_refresh_btn = QPushButton("↻")
+        self.tts_refresh_btn.setFixedWidth(32)
+        self.tts_refresh_btn.setToolTip("Actualiser la liste des voix locales")
+        self.tts_refresh_btn.clicked.connect(self._refresh_voices)
+        tts_row.addWidget(self.tts_refresh_btn)
+
+        self.tts_speed_combo = QComboBox()
+        for val in (0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0):
+            self.tts_speed_combo.addItem(f"{val:g}×", val)
+        self.tts_speed_combo.setCurrentIndex(2)
+        self.tts_speed_combo.setToolTip("Vitesse de lecture audio")
+        tts_row.addWidget(self.tts_speed_combo)
+
+        self.tts_panel_btn = QPushButton("Suivi phrase")
+        self.tts_panel_btn.setCheckable(True)
+        self.tts_panel_btn.setToolTip("Afficher / masquer le panneau de surlignage phrase par phrase")
+        self.tts_panel_btn.toggled.connect(self._toggle_sentence_panel)
+        tts_row.addWidget(self.tts_panel_btn)
+
+        root.addLayout(tts_row)
+
+        # Zone principale : TOC | (Lecteur EPUB / Panneau de suivi phrase par phrase)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.toc_list = QListWidget()
         self.toc_list.setMinimumWidth(200)
@@ -328,6 +430,8 @@ class ReaderWidget(QWidget):
         self.toc_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.toc_list.currentRowChanged.connect(self._on_toc_selected)
         self.splitter.addWidget(self.toc_list)
+
+        self.reader_splitter = QSplitter(Qt.Orientation.Vertical)
 
         if HAS_WEBENGINE:
             self.web_view = QWebEngineView()
@@ -349,13 +453,30 @@ class ReaderWidget(QWidget):
             self.web_view.setPage(page)
             self.web_view.loadFinished.connect(self._on_load_finished)
             self.text_browser = None
-            self.splitter.addWidget(self.web_view)
+            self.reader_splitter.addWidget(self.web_view)
         else:
             self.web_view = None
             self.text_browser = QTextBrowser()
             self.text_browser.setOpenExternalLinks(False)
-            self.splitter.addWidget(self.text_browser)
+            self.reader_splitter.addWidget(self.text_browser)
 
+        # Panneau interactif de suivi phrase par phrase (clic sur une phrase = reprise exacte)
+        self.sentence_list = QListWidget()
+        self.sentence_list.setWordWrap(True)
+        self.sentence_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sentence_list.setMinimumHeight(130)
+        self.sentence_list.setStyleSheet(
+            "QListWidget { background: #FCFBFA; border: 1px solid #D5DAE0; border-radius: 6px; padding: 4px; }"
+            "QListWidget::item { padding: 6px 10px; border-radius: 4px; margin-bottom: 2px; color: #1F2328; }"
+            "QListWidget::item:selected { background: #FEF08A; color: #181C22; font-weight: 600; }"
+            "QListWidget::item:hover { background: #F1F5F9; }"
+        )
+        self.sentence_list.itemClicked.connect(self._on_sentence_item_clicked)
+        self.sentence_list.setVisible(False)
+        self.reader_splitter.addWidget(self.sentence_list)
+        self.reader_splitter.setSizes([640, 200])
+
+        self.splitter.addWidget(self.reader_splitter)
         self.splitter.setSizes([255, 920])
         root.addWidget(self.splitter, 1)
 
@@ -366,6 +487,216 @@ class ReaderWidget(QWidget):
         )
         self.status_label.setStyleSheet("color: #5E6570; font-size: 12px;")
         root.addWidget(self.status_label)
+
+    # ── Voix TTS locales ──────────────────────────────────────────────────────
+
+    def _refresh_voices(self) -> None:
+        self._all_voices = discover_local_voices()
+        self._populate_voices_for_lang()
+
+    def _populate_voices_for_lang(self) -> None:
+        lang_code = str(self.tts_lang_combo.currentData() or "fr")
+        self.tts_voice_combo.blockSignals(True)
+        self.tts_voice_combo.clear()
+
+        if lang_code == "all":
+            filtered = list(self._all_voices)
+        else:
+            filtered = [v for v in self._all_voices if v.lang.lower().startswith(lang_code)]
+            if not filtered:
+                filtered = list(self._all_voices)
+
+        for v in filtered:
+            self.tts_voice_combo.addItem(v.label, v)
+
+        best = pick_best_voice(filtered, preferred_lang=lang_code)
+        if best is not None:
+            for idx in range(self.tts_voice_combo.count()):
+                item_voice = self.tts_voice_combo.itemData(idx)
+                if item_voice == best:
+                    self.tts_voice_combo.setCurrentIndex(idx)
+                    break
+        else:
+            self.tts_voice_combo.addItem("Aucune voix locale (installer speech-dispatcher ou Piper)", None)
+
+        has_voice = best is not None
+        self.tts_play_btn.setEnabled(has_voice)
+        self.tts_prev_btn.setEnabled(has_voice)
+        self.tts_next_btn.setEnabled(has_voice)
+        self.tts_voice_combo.blockSignals(False)
+
+    def _current_voice(self) -> Optional[TTSVoice]:
+        data = self.tts_voice_combo.currentData()
+        return data if isinstance(data, TTSVoice) else None
+
+    def _current_speed(self) -> float:
+        return float(self.tts_speed_combo.currentData() or 1.0)
+
+    def _load_chapter_sentences(self, chapter_id: int) -> None:
+        full_ch = self.db.get_chapter(chapter_id)
+        raw_text = str((full_ch or {}).get("extracted_text") or "")
+        self._sentences = split_sentences(raw_text)
+        self._active_sentence_index = 0
+
+        self.sentence_list.blockSignals(True)
+        self.sentence_list.clear()
+        for sent in self._sentences:
+            item = QListWidgetItem(f"{sent.index + 1}. {sent.text}")
+            item.setData(Qt.ItemDataRole.UserRole, sent.index)
+            self.sentence_list.addItem(item)
+        if self._sentences:
+            self.sentence_list.setCurrentRow(0)
+        self.sentence_list.blockSignals(False)
+
+    def _tts_toggle_play_pause(self) -> None:
+        state = self._tts_player.state
+        if state == "playing":
+            self._tts_player.pause()
+            return
+        if state == "paused":
+            self._tts_player.resume()
+            return
+        self._tts_start_at(self._active_sentence_index)
+
+    def _tts_start_at(self, sentence_index: int) -> None:
+        voice = self._current_voice()
+        if voice is None:
+            self.status_label.setText(
+                "Aucune voix locale détectée : installez `speech-dispatcher` / `espeak-ng` ou un modèle Piper `.onnx`."
+            )
+            return
+        if not self._sentences:
+            self.status_label.setText("Aucune phrase exploitable dans ce chapitre.")
+            return
+        if not self.tts_panel_btn.isChecked():
+            self.tts_panel_btn.setChecked(True)
+        self._active_sentence_index = max(0, min(sentence_index, len(self._sentences) - 1))
+        self._tts_player.start(
+            self._sentences,
+            voice=voice,
+            start_index=self._active_sentence_index,
+            speed=self._current_speed(),
+        )
+
+    def _tts_stop(self) -> None:
+        self._auto_advance_tts = False
+        self._tts_player.stop()
+        self._clear_reader_sentence_highlight()
+
+    def _tts_prev_sentence(self) -> None:
+        if not self._sentences:
+            return
+        target = max(0, self._active_sentence_index - 1)
+        if self._tts_player.state in {"playing", "paused"}:
+            self._tts_start_at(target)
+        else:
+            self._on_tts_sentence(target)
+
+    def _tts_next_sentence(self) -> None:
+        if not self._sentences:
+            return
+        target = min(len(self._sentences) - 1, self._active_sentence_index + 1)
+        if self._tts_player.state in {"playing", "paused"}:
+            self._tts_start_at(target)
+        else:
+            self._on_tts_sentence(target)
+
+    def _on_sentence_item_clicked(self, item: QListWidgetItem) -> None:
+        idx = int(item.data(Qt.ItemDataRole.UserRole) or 0)
+        self._tts_start_at(idx)
+
+    def _toggle_sentence_panel(self, visible: bool) -> None:
+        self.sentence_list.setVisible(visible)
+        if visible:
+            self.reader_splitter.setSizes([580, 220])
+            if 0 <= self._active_sentence_index < self.sentence_list.count():
+                item = self.sentence_list.item(self._active_sentence_index)
+                if item:
+                    self.sentence_list.scrollToItem(item, QListWidget.ScrollHint.PositionAtCenter)
+
+    def _on_tts_sentence(self, idx: int) -> None:
+        if not (0 <= idx < len(self._sentences)):
+            return
+        self._active_sentence_index = idx
+        sentence = self._sentences[idx]
+
+        # 1) Mettre en évidence & défiler dans le panneau de suivi phrase par phrase
+        self.sentence_list.blockSignals(True)
+        self.sentence_list.setCurrentRow(idx)
+        item = self.sentence_list.item(idx)
+        if item is not None:
+            self.sentence_list.scrollToItem(item, QListWidget.ScrollHint.PositionAtCenter)
+        self.sentence_list.blockSignals(False)
+
+        # 2) Surligner et défiler automatiquement DANS le vrai rendu EPUB (sans JavaScript !)
+        self._highlight_sentence_in_view(sentence.text)
+
+        self.status_label.setText(
+            f"Lecture audio · Phrase {idx + 1} / {len(self._sentences)} — {sentence.text[:90]}"
+        )
+
+    def _highlight_sentence_in_view(self, sentence_text: str) -> None:
+        # Utiliser un extrait suffisant mais court pour résister aux coupures inline (sup/sub/em)
+        snippet = " ".join(sentence_text.split()).strip()
+        if len(snippet) > 90:
+            words = snippet.split(" ")
+            snippet = " ".join(words[:12])
+        if not snippet:
+            return
+
+        if self.web_view is not None:
+            # findText est géré nativement par Chromium même avec JavascriptEnabled=False
+            self.web_view.findText(snippet)
+        elif self.text_browser is not None:
+            doc = self.text_browser.document()
+            cursor = doc.find(snippet)
+            if not cursor.isNull():
+                fmt = QTextCharFormat()
+                fmt.setBackground(QColor("#FEF08A"))
+                fmt.setForeground(QColor("#181C22"))
+                sel = QTextEdit.ExtraSelection()
+                sel.cursor = cursor
+                sel.format = fmt
+                self.text_browser.setExtraSelections([sel])
+                self.text_browser.setTextCursor(cursor)
+                self.text_browser.ensureCursorVisible()
+
+    def _clear_reader_sentence_highlight(self) -> None:
+        if self.web_view is not None:
+            self.web_view.findText("")
+        elif self.text_browser is not None:
+            self.text_browser.setExtraSelections([])
+
+    def _on_tts_state(self, state: str) -> None:
+        if state == "playing":
+            self.tts_play_btn.setText("⏸ Pause")
+            self.tts_stop_btn.setEnabled(True)
+        elif state == "paused":
+            self.tts_play_btn.setText("▶ Reprendre")
+            self.tts_stop_btn.setEnabled(True)
+        else:
+            self.tts_play_btn.setText("▶ Lire à voix haute")
+            self.tts_stop_btn.setEnabled(False)
+
+    def _on_tts_finished(self) -> None:
+        # Passer automatiquement au chapitre suivant en fin de lecture
+        if self._active_chapter_index < len(self._chapters) - 1:
+            self._auto_advance_tts = True
+            self.toc_list.setCurrentRow(self._active_chapter_index + 1)
+        else:
+            self._update_status_text()
+
+    def _on_tts_error(self, message: str) -> None:
+        self.status_label.setText(f"Lecture audio indisponible : {message}")
+
+    # ── Cycle de vie & rendu EPUB ─────────────────────────────────────────────
+
+    def closeEvent(self, event: object) -> None:
+        self._tts_stop()
+        super().closeEvent(event)  # type: ignore[arg-type]
+
+    def hideEvent(self, event: object) -> None:
+        super().hideEvent(event)  # type: ignore[arg-type]
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # type: ignore[override]
         super().resizeEvent(event)
@@ -378,6 +709,7 @@ class ReaderWidget(QWidget):
         chapter_id: Optional[int] = None,
         highlight_query: str = "",
     ) -> None:
+        self._tts_stop()
         book = self.db.get_book_by_id(book_id)
         if not book:
             QMessageBox.warning(self, "Livre introuvable", "Ce livre n'existe plus dans la base.")
@@ -429,8 +761,8 @@ class ReaderWidget(QWidget):
         chapter_id = int(ch["id"])
         source_href = str(ch["source_href"])
         self.db.record_reading_position(self._book_id, chapter_id, 0.0)
+        self._load_chapter_sentences(chapter_id)
 
-        # Chemin principal Qt WebEngine : flux direct `epub://` (aucune limite de taille base64)
         if self.web_view is not None and self._scheme_handler is not None and self._epub_path:
             try:
                 self._scheme_handler.configure(
@@ -450,7 +782,6 @@ class ReaderWidget(QWidget):
             except Exception as exc:
                 self.status_label.setText(f"Repli sur le rendu intégré ({exc})")
 
-        # Repli autonome (QTextBrowser ou archive EPUB absente / erreur)
         document_html = ""
         if self._epub_path:
             try:
@@ -486,16 +817,24 @@ class ReaderWidget(QWidget):
         self.prev_btn.setEnabled(self._active_chapter_index > 0)
         self.next_btn.setEnabled(self._active_chapter_index < len(self._chapters) - 1)
 
+        if self._auto_advance_tts:
+            self._auto_advance_tts = False
+            self._tts_start_at(0)
+
     def _on_load_finished(self, ok: bool) -> None:
-        if not ok or self._scheme_handler is None:
+        if not ok:
             return
-        meta = self._scheme_handler.last_chapter_meta or {}
-        self._last_effective_layout = str(meta.get("effective_layout") or "reflowable")
-        pw = meta.get("page_width")
-        ph = meta.get("page_height")
-        self._last_page_dims = (int(pw) if pw else None, int(ph) if ph else None)
-        self._apply_zoom_factor()
-        self._update_status_text()
+        if self._scheme_handler is not None:
+            meta = self._scheme_handler.last_chapter_meta or {}
+            self._last_effective_layout = str(meta.get("effective_layout") or "reflowable")
+            pw = meta.get("page_width")
+            ph = meta.get("page_height")
+            self._last_page_dims = (int(pw) if pw else None, int(ph) if ph else None)
+            self._apply_zoom_factor()
+            self._update_status_text()
+        if self._auto_advance_tts:
+            self._auto_advance_tts = False
+            self._tts_start_at(0)
 
     def _apply_zoom_factor(self) -> None:
         if self.web_view is None:
@@ -537,7 +876,9 @@ class ReaderWidget(QWidget):
             mode = f"Original / page fixe{dims}"
         else:
             mode = "Texte adapté"
-        self.status_label.setText(f"Moteur : {engine} · {mode} · Zoom {self._zoom_percent}%")
+        voice_count = len(self._all_voices)
+        tts_info = f" · {voice_count} voix TTS" if voice_count else " · aucune voix TTS locale"
+        self.status_label.setText(f"Moteur : {engine} · {mode} · Zoom {self._zoom_percent}%{tts_info}")
 
     def _sync_toc_from_href(self, raw_href: str) -> None:
         clean = urllib.parse.unquote(raw_href.split("#", 1)[0]).strip().lstrip("/").lower()
@@ -547,6 +888,7 @@ class ReaderWidget(QWidget):
                 self.toc_list.blockSignals(True)
                 self.toc_list.setCurrentRow(idx)
                 self.toc_list.blockSignals(False)
+                self._load_chapter_sentences(int(ch["id"]))
                 self.db.record_reading_position(self._book_id, int(ch["id"]), 0.0)  # type: ignore[arg-type]
                 self.prev_btn.setEnabled(idx > 0)
                 self.next_btn.setEnabled(idx < len(self._chapters) - 1)
@@ -554,16 +896,20 @@ class ReaderWidget(QWidget):
 
     def _on_toc_selected(self, row: int) -> None:
         if 0 <= row < len(self._chapters):
+            if not self._auto_advance_tts:
+                self._tts_player.stop()
             self._active_chapter_index = row
             self._highlight_query = self.search_input.text().strip()
             self._render_active_chapter()
 
     def _prev_chapter(self) -> None:
         if self._active_chapter_index > 0:
+            self._tts_stop()
             self.toc_list.setCurrentRow(self._active_chapter_index - 1)
 
     def _next_chapter(self) -> None:
         if self._active_chapter_index < len(self._chapters) - 1:
+            self._tts_stop()
             self.toc_list.setCurrentRow(self._active_chapter_index + 1)
 
     def _on_font_changed(self, value: int) -> None:
@@ -589,8 +935,11 @@ class ReaderWidget(QWidget):
         if self._book_id is None or not self._chapters:
             return
         ch = self._chapters[self._active_chapter_index]
-        full = self.db.get_chapter(int(ch["id"]))
-        excerpt = str((full or {}).get("extracted_text") or "")[:240]
+        if self._sentences and 0 <= self._active_sentence_index < len(self._sentences):
+            excerpt = self._sentences[self._active_sentence_index].text[:240]
+        else:
+            full = self.db.get_chapter(int(ch["id"]))
+            excerpt = str((full or {}).get("extracted_text") or "")[:240]
         self.favorite_requested.emit(self._book_id, int(ch["id"]), excerpt)
 
     def _toggle_fullscreen(self) -> None:

@@ -356,6 +356,57 @@ class TestEpubExplorer(unittest.TestCase):
         with self.assertRaises(ValueError):
             svc.read_archive_resource(atlas_path, "../../etc/passwd")
 
+    # Test TTS hors ligne (repris de LibreLector) : phrases françaises, tri qualité voix, commandes sûres
+    def test_tts_sentence_splitter_voice_ranking_and_safe_commands(self) -> None:
+        from epub_explorer.tts_engine import (
+            TTSVoice,
+            build_espeak_command,
+            build_piper_command,
+            build_spd_command,
+            estimate_sentence_duration_s,
+            pick_best_voice,
+            split_sentences,
+        )
+
+        text = (
+            "M. Dupont observe la molécule H2O au XIVe siècle ! "
+            "Selon le Dr. Martin, cf. p. 12, l'air change lentement.\n\n"
+            "« Quel spectacle remarquable ! » dit Mme. Leroy."
+        )
+        sents = split_sentences(text)
+        self.assertEqual(len(sents), 3)
+        self.assertIn("M. Dupont", sents[0].text)
+        self.assertIn("Dr. Martin, cf. p. 12", sents[1].text)
+        self.assertIn("Mme. Leroy.", sents[2].text)
+        self.assertEqual([s.index for s in sents], [0, 1, 2])
+
+        voices = [
+            TTSVoice(id="espeak:fr", label="fr eSpeak", engine="espeak", lang="fr", quality="standard"),
+            TTSVoice(id="spd:fr", label="fr spd", engine="speech_dispatcher", lang="fr", quality="standard"),
+            TTSVoice(id="piper:fr", label="Siwis (medium)", engine="piper", lang="fr-FR", quality="enhanced", model_path="/tmp/fr_FR-siwis-medium.onnx"),
+            TTSVoice(id="piper:en", label="Amy (medium)", engine="piper", lang="en-US", quality="enhanced", model_path="/tmp/en_US-amy-medium.onnx"),
+        ]
+        best_fr = pick_best_voice(voices, preferred_lang="fr")
+        self.assertIsNotNone(best_fr)
+        self.assertEqual(best_fr.id, "piper:fr")
+        best_en = pick_best_voice(voices, preferred_lang="en")
+        self.assertIsNotNone(best_en)
+        self.assertEqual(best_en.id, "piper:en")
+
+        # Vérifier séparateur '--' et bornage de la vitesse
+        spd_cmd = build_spd_command("-flag-text", language="fr", speed=9.0)
+        self.assertIn("--", spd_cmd)
+        self.assertEqual(spd_cmd[-1], "-flag-text")
+        self.assertIn("100", spd_cmd)
+
+        esp_cmd = build_espeak_command("espeak-ng", "-oops", voice_arg="fr", speed=0.1)
+        self.assertIn("--", esp_cmd)
+        self.assertEqual(esp_cmd[-1], "-oops")
+
+        pip_cmd = build_piper_command("piper", "/tmp/fr_FR-siwis-medium.onnx", speed=2.0)
+        self.assertIn("--length_scale", pip_cmd)
+        self.assertGreater(estimate_sentence_duration_s(sents[0].text, speed=1.0), 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

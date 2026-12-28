@@ -145,6 +145,7 @@ Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Depends: python3 (>= 3.11), python3-venv, python3-pip, libegl1, libgl1, libxkbcommon-x11-0, libxcb-cursor0, libnss3, libnspr4, libdbus-1-3, libatk1.0-0, libatk-bridge2.0-0, libcups2, libdrm2, libgbm1, libasound2t64 | libasound2, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libpango-1.0-0, libcairo2
+Suggests: speech-dispatcher, espeak-ng, alsa-utils
 Maintainer: EPUB Explorer Release <release@local.invalid>
 Description: Recherche plein texte et lecture sécurisée de fichiers EPUB
  Application desktop locale pour Debian 13 permettant de scanner les disques
