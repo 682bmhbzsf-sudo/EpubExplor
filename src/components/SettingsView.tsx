@@ -22,8 +22,21 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
   const [fileContent, setFileContent] = useState<string>('');
   const [testResult, setTestResult] = useState<{ok: boolean; elapsedMs: number; output: string} | null>(null);
   const [runningTests, setRunningTests] = useState(false);
+  const [release, setRelease] = useState<{
+    version: string;
+    filename: string;
+    available: boolean;
+    sizeBytes: number;
+    sha256: string;
+    architecture: string;
+    target: string;
+  } | null>(null);
 
   useEffect(() => {
+    void fetch('/api/release')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setRelease(data))
+      .catch(() => setRelease(null));
     void api.listProjectFiles().then((res) => {
       setFiles(res.files);
       if (res.files.length > 0 && !selectedFile) {
@@ -87,17 +100,58 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
             Paramètres et livrable Debian 13
           </h1>
           <p className="text-sm text-slate-600">
-            Maintenance de la base SQLite, tests automatisés unittest et téléchargement du projet PySide6 complet.
+            Maintenance de la base SQLite, tests automatisés unittest et téléchargement de la release Debian 1.0.0.
           </p>
         </div>
-        <a
-          href="/api/download/project"
-          className="inline-flex items-center gap-2 rounded-lg bg-[#1F4E5F] px-4 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
-        >
-          <Download className="h-4 w-4" />
-          Télécharger le projet (.tar.gz)
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/download/deb"
+            className="inline-flex items-center gap-2 rounded-lg bg-[#1F4E5F] px-4 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
+          >
+            <Download className="h-4 w-4" />
+            Télécharger le .deb (1.0.0)
+          </a>
+          <a
+            href="/api/download/project"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4" />
+            Sources (.tar.gz)
+          </a>
+        </div>
       </div>
+
+      {release?.available && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Release {release.version} — Paquet Debian</h2>
+            <div className="text-xs text-slate-500 tabular-nums">
+              {release.target} · Architecture {release.architecture} · {formatBytes(release.sizeBytes)}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="font-mono text-xs font-medium text-slate-900">{release.filename}</div>
+              {release.sha256 && (
+                <div className="truncate font-mono text-[11px] text-slate-500" title={release.sha256}>
+                  SHA-256 : {release.sha256}
+                </div>
+              )}
+            </div>
+            <a
+              href="/api/download/checksums"
+              className="shrink-0 text-xs font-medium whitespace-nowrap text-[#1F4E5F] underline-offset-2 hover:underline"
+            >
+              SHA256SUMS
+            </a>
+          </div>
+          <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100">
+{`sudo apt install ./${release.filename}
+epub-explorer-setup
+epub-explorer`}
+          </pre>
+        </section>
+      )}
 
       {maintenanceMsg && (
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">

@@ -451,6 +451,48 @@ async function startServer() {
     }
   });
 
+  // Release 1.0.0 (.deb Debian 13 + SHA256SUMS)
+  const RELEASE_DIR = path.resolve(__dirname, 'releases', 'v1.0.0');
+  const DEB_FILENAME = 'epub-explorer_1.0.0_all.deb';
+  const DEB_PATH = path.join(RELEASE_DIR, DEB_FILENAME);
+  const SHA_PATH = path.join(RELEASE_DIR, 'SHA256SUMS');
+
+  app.get('/api/release', (_req: Request, res: Response) => {
+    try {
+      const debExists = fs.existsSync(DEB_PATH);
+      const debSize = debExists ? fs.statSync(DEB_PATH).size : 0;
+      const shaContent = fs.existsSync(SHA_PATH) ? fs.readFileSync(SHA_PATH, 'utf-8').trim() : '';
+      const sha256 = shaContent ? shaContent.split(/\s+/)[0] : '';
+      res.json({
+        version: '1.0.0',
+        filename: DEB_FILENAME,
+        available: debExists,
+        sizeBytes: debSize,
+        sha256,
+        architecture: 'all',
+        target: 'Debian 13 (Trixie)',
+      });
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur release'});
+    }
+  });
+
+  app.get('/api/download/deb', (_req: Request, res: Response) => {
+    if (!fs.existsSync(DEB_PATH)) {
+      res.status(404).json({error: 'Paquet .deb introuvable.'});
+      return;
+    }
+    res.download(DEB_PATH, DEB_FILENAME);
+  });
+
+  app.get('/api/download/checksums', (_req: Request, res: Response) => {
+    if (!fs.existsSync(SHA_PATH)) {
+      res.status(404).json({error: 'Fichier SHA256SUMS introuvable.'});
+      return;
+    }
+    res.download(SHA_PATH, 'SHA256SUMS');
+  });
+
   // Exécution réelle des tests unitaires Python
   app.post('/api/tests/run', async (_req: Request, res: Response) => {
     const start = Date.now();

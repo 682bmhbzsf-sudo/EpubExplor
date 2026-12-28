@@ -92,20 +92,30 @@ export default function App() {
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
       <div className="space-y-6">
-        <div className="px-2 pt-1">
-          <div className="font-display text-xl font-semibold tracking-tight text-slate-900 whitespace-nowrap">
-            EPUB Explorer
+        <div className="flex items-center gap-3 px-2 pt-1">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#1F4E5F]">
+            <img
+              src="/src/assets/images/epub_explorer_logo_1798453541604.jpg"
+              alt="Logo EPUB Explorer"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
           </div>
-          <div className="mt-1 text-xs text-slate-500 tabular-nums">
-            {statsData ? (
-              <>
-                {statsData.stats.books_count} livre{statsData.stats.books_count > 1 ? 's' : ''}
-                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                {statsData.stats.chapters_count} chapitres
-              </>
-            ) : (
-              'Base locale SQLite FTS5'
-            )}
+          <div className="min-w-0">
+            <div className="font-display text-lg leading-tight font-semibold tracking-tight text-slate-900 whitespace-nowrap">
+              EPUB Explorer
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500 tabular-nums">
+              {statsData ? (
+                <>
+                  {statsData.stats.books_count} livre{statsData.stats.books_count > 1 ? 's' : ''}
+                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                  {statsData.stats.chapters_count} chapitres
+                </>
+              ) : (
+                'Base locale SQLite FTS5'
+              )}
+            </div>
           </div>
         </div>
 
@@ -134,11 +144,11 @@ export default function App() {
 
       <div className="space-y-2 border-t border-slate-100 pt-4">
         <a
-          href="/api/download/project"
+          href="/api/download/deb"
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1F4E5F] px-3 py-2 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
         >
           <Download className="h-3.5 w-3.5 shrink-0" />
-          Projet Debian 13
+          Paquet .deb (1.0.0)
         </a>
         <div className="px-2 text-[11px] leading-snug text-slate-400">
           Exécution 100 % locale sur SQLite FTS5.
