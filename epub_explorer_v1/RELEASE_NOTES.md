@@ -1,3 +1,25 @@
+# EPUB Explorer 1.0.2 — Lecture vocale fluide
+
+**Date :** 2026-12-31  
+**Paquet Debian :** `epub-explorer_1.0.2_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour corrective de la 1.0.1 (aucune migration de base, données utilisateur conservées) :
+
+- lecture vocale par phrases entières sur les EPUB convertis depuis un PDF, au lieu d'une pause à chaque fin de ligne ;
+- exposants détachés recollés (« XIVe siècle », « 40es rugissants ») ;
+- surlignage de la phrase lue retrouvé dans ces mises en page.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.2_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
 # EPUB Explorer 1.0.1 — Corrections P2
 
 **Date :** 2026-12-31  

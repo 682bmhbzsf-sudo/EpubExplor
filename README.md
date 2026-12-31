@@ -6,7 +6,7 @@
 
 **Recherche plein texte locale, indexation SQLite FTS5 et lecture sécurisée de bibliothèques EPUB pour Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.1-1F4E5F?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.2-1F4E5F?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#architecture)
@@ -41,7 +41,7 @@
 
 > **Important :** Le paquet `.deb` ne modifie **jamais** les paquets Python système de Debian. Chaque utilisateur crée son environnement virtuel isolé via `epub-explorer-setup`.
 
-1. **Télécharger le paquet** `epub-explorer_1.0.1_all.deb` (ainsi que `SHA256SUMS`) depuis l’interface web (**Paquet .deb (1.0.1)** ou **Paramètres**), ou le reconstruire localement :
+1. **Télécharger le paquet** `epub-explorer_1.0.2_all.deb` (ainsi que `SHA256SUMS`) depuis l’interface web (**Paquet .deb (1.0.2)** ou **Paramètres**), ou le reconstruire localement :
    ```bash
    ./epub_explorer_v1/build_deb.sh
    ```
@@ -49,13 +49,13 @@
 2. **Vérifier l’empreinte SHA-256** *(recommandé)* :
    ```bash
    sha256sum -c SHA256SUMS
-   # Attendu : epub-explorer_1.0.1_all.deb: OK
+   # Attendu : epub-explorer_1.0.2_all.deb: OK
    ```
 
 3. **Installer le paquet Debian** et ses dépendances système (Python 3, venv, bibliothèques Qt WebEngine) :
    ```bash
    sudo apt update
-   sudo apt install ./epub-explorer_1.0.1_all.deb
+   sudo apt install ./epub-explorer_1.0.2_all.deb
    ```
 
 4. **Créer l’environnement virtuel Python utilisateur** (sans `sudo`) :
@@ -219,8 +219,8 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer
 │   ├── requirements.txt
 │   ├── CHANGELOG.md / RELEASE_NOTES.md / CONTEXT.md / README.md
 │   └── sample_epubs_generator.py
-├── releases/v1.0.1/
-│   ├── epub-explorer_1.0.1_all.deb
+├── releases/v1.0.2/
+│   ├── epub-explorer_1.0.2_all.deb
 │   └── SHA256SUMS
 ├── server.ts                     # Pont Express local vers epub_explorer.cli
 └── src/                          # Interface web interactive React + Tailwind v4
@@ -232,4 +232,4 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer
 
 - [CONTEXT.md](CONTEXT.md) — **Bilan complet de tout ce qui a été réalisé et feuille de route détaillée des étapes suivantes.**
 - [CHANGELOG.md](CHANGELOG.md) — **Historique des modifications.**
-- [epub_explorer_v1/RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — **Notes de la release 1.0.1.**
+- [epub_explorer_v1/RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — **Notes de la release 1.0.2.**

@@ -143,7 +143,7 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
             Paramètres et livrable Debian 13
           </h1>
           <p className="text-sm text-slate-600">
-            Maintenance de la base SQLite, tests automatisés unittest et téléchargement de la release Debian 1.0.1.
+            Maintenance de la base SQLite, tests automatisés unittest et téléchargement de la release Debian 1.0.2.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

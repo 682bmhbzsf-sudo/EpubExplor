@@ -3,6 +3,16 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
+## [1.0.2] — 2026-12-31 (Lecture vocale fluide)
+
+### Corrigé
+- **Lecture vocale hachée sur les EPUB issus d'un PDF** (`tts_engine.py`) : les conversions PDF (pdf2htmlEX) placent chaque ligne visuelle dans son propre bloc, et chaque ligne était lue comme une phrase. Les lignes d'une même phrase sont désormais recollées avant le découpage (ligne suivante en minuscule ou commençant par une ponctuation, ligne finissant par une virgule, un trait d'union ou un mot-outil comme « sur », « de », « vers »). Exposants détachés recollés (`XIVe`, `40es`) ; titres, numéros de section et libellés de carte lettre par lettre laissés à part.
+- Caractères invisibles (`\ufeff`, `\u200b`…) et glyphes de police privés qui masquaient des fins de phrase.
+- Surlignage dans la page d'une phrase recollée : recherche de son premier morceau visible (`Sentence.highlight_text`).
+
+### Tests
+- 5 tests de découpage (`tests/test_tts_line_fragments.py`).
+
 ## [1.0.1] — 2026-12-31 (Corrections P2)
 
 ### Corrigé
