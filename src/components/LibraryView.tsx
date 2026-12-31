@@ -1,14 +1,27 @@
-import {useRef, useState, type ChangeEvent} from 'react';
-import {BookOpen, RefreshCw, Trash2, Upload} from 'lucide-react';
+import {useCallback, useEffect, useRef, useState, type ChangeEvent} from 'react';
+import {BookOpen, Check, RefreshCw, Trash2, Upload} from 'lucide-react';
 import {api} from '../api';
-import type {BookRecord} from '../types';
+import type {BookRecord, LibraryShelf, ShelfCounts} from '../types';
 
 interface LibraryViewProps {
   books: BookRecord[];
   languages: string[];
+  shelves?: ShelfCounts;
   onRefresh: () => void;
   onOpenBook: (bookId: number) => void;
 }
+
+const SHELF_TABS: Array<{id: LibraryShelf; label: string}> = [
+  {id: 'all', label: 'Tous'},
+  {id: 'recent_opened', label: 'Récents'},
+  {id: 'in_progress', label: 'En cours'},
+  {id: 'finished', label: 'Terminés'},
+  {id: 'favorites', label: 'Favoris'},
+  {id: 'unread', label: 'Non lus'},
+  {id: 'recently_added', label: 'Ajoutés récemment'},
+];
+
+const PAGE_SIZE = 25;
 
 function formatBytes(bytes: number): string {
   if (!bytes) return '0 o';
@@ -17,7 +30,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} Mio`;
 }
 
-export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryViewProps) {
+export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: LibraryViewProps) {
+  const [shelf, setShelf] = useState<LibraryShelf>('all');
+  const [page, setPage] = useState(1);
+  const [pagedBooks, setPagedBooks] = useState<BookRecord[]>(books);
+  const [totalBooks, setTotalBooks] = useState<number>(books.length);
+  const [loadingList, setLoadingList] = useState(false);
   const [titleFilter, setTitleFilter] = useState('');
   const [authorFilter, setAuthorFilter] = useState('');
   const [languageFilter, setLanguageFilter] = useState('');
@@ -29,24 +47,41 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const filtered = books
-    .filter((b) => {
-      if (titleFilter.trim() && !b.title.toLowerCase().includes(titleFilter.trim().toLowerCase())) {
-        return false;
+  const loadBooksPage = useCallback(
+    async (targetPage = page, targetShelf = shelf) => {
+      setLoadingList(true);
+      try {
+        const res = await api.listBooks({
+          title: titleFilter.trim() || undefined,
+          author: authorFilter.trim() || undefined,
+          language: languageFilter || undefined,
+          shelf: targetShelf,
+          sort: sortBy,
+          dir: sortBy === 'word_count' || sortBy === 'last_indexed' ? 'desc' : 'asc',
+          page: targetPage,
+          pageSize: PAGE_SIZE,
+        });
+        setPagedBooks(res.books);
+        setTotalBooks(res.total ?? res.books.length);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erreur lors du chargement de la bibliothèque.');
+      } finally {
+        setLoadingList(false);
       }
-      if (authorFilter.trim() && !b.authors.toLowerCase().includes(authorFilter.trim().toLowerCase())) {
-        return false;
-      }
-      if (languageFilter && b.language.toLowerCase() !== languageFilter.toLowerCase()) {
-        return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      if (sortBy === 'word_count') return b.word_count - a.word_count;
-      if (sortBy === 'last_indexed') return b.last_indexed.localeCompare(a.last_indexed);
-      return a[sortBy].localeCompare(b[sortBy], 'fr');
-    });
+    },
+    [authorFilter, languageFilter, page, shelf, sortBy, titleFilter],
+  );
+
+  useEffect(() => {
+    void loadBooksPage(page, shelf);
+  }, [loadBooksPage, page, shelf]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [shelf, titleFilter, authorFilter, languageFilter, sortBy]);
+
+  const filtered = pagedBooks;
+  const totalPages = Math.max(1, Math.ceil(totalBooks / PAGE_SIZE));
 
   async function inspectBook(id: number) {
     setError(null);
@@ -65,9 +100,25 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
       const res = await api.reindexBook(id);
       setMessage(`Réindexation terminée : ${res.outcome}`);
       onRefresh();
+      await loadBooksPage(page, shelf);
       await inspectBook(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la réindexation.');
+    }
+  }
+
+  async function handleToggleFinished(book: BookRecord) {
+    setError(null);
+    setMessage(null);
+    const nextFinished = !book.is_finished;
+    try {
+      await api.setBookFinished(book.id, nextFinished);
+      setMessage(nextFinished ? 'Livre marqué comme terminé.' : 'Livre replacé en cours.');
+      onRefresh();
+      await loadBooksPage(page, shelf);
+      await inspectBook(book.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de mettre à jour le statut de lecture.');
     }
   }
 
@@ -80,6 +131,7 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
       if (selectedBook?.id === id) setSelectedBook(null);
       setMessage('Livre retiré de la base SQLite (le fichier EPUB d’origine est conservé).');
       onRefresh();
+      await loadBooksPage(page, shelf);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur suppression.');
     }
@@ -153,6 +205,27 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+        {SHELF_TABS.map((tab) => {
+          const count = shelves?.[tab.id];
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setShelf(tab.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors tabular-nums ${
+                shelf === tab.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+              {typeof count === 'number' ? ` (${count})` : ''}
+            </button>
+          );
+        })}
+      </div>
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <input
           type="text"
@@ -213,7 +286,12 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
                     selectedBook?.id === book.id ? 'bg-[#1F4E5F]/5' : ''
                   }`}
                 >
-                  <td className="px-4 py-3 font-medium text-slate-900">{book.title}</td>
+                  <td className="px-4 py-3 font-medium text-slate-900">
+                    {book.title}
+                    {book.is_finished ? (
+                      <span className="ml-2 text-[11px] font-normal text-emerald-700">Terminé</span>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3 text-slate-600">{book.authors || '—'}</td>
                   <td className="px-4 py-3 text-xs text-slate-500">
                     {book.language ? book.language.toUpperCase() : '—'}
@@ -226,15 +304,45 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
                   </td>
                 </tr>
               ))}
-              {filtered.length === 0 && (
+              {!loadingList && filtered.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">
                     Aucun livre ne correspond aux filtres sélectionnés.
                   </td>
                 </tr>
               )}
+              {loadingList && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">
+                    Chargement de la page…
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
+          <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2.5 text-xs text-slate-600">
+            <span className="tabular-nums">
+              {totalBooks} livre{totalBooks > 1 ? 's' : ''} · Page {page} / {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="rounded border border-slate-200 px-2.5 py-1 font-medium hover:bg-slate-50 disabled:opacity-40"
+              >
+                Précédent
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="rounded border border-slate-200 px-2.5 py-1 font-medium hover:bg-slate-50 disabled:opacity-40"
+              >
+                Suivant
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -246,6 +354,12 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
                 </h2>
                 <p className="mt-0.5 text-sm text-slate-600">{selectedBook.authors || 'Auteur inconnu'}</p>
               </div>
+
+              {selectedBook.description && (
+                <p className="line-clamp-5 text-xs leading-relaxed text-slate-600">
+                  {selectedBook.description}
+                </p>
+              )}
 
               <dl className="space-y-2 border-y border-slate-100 py-3 text-xs">
                 <div className="flex justify-between gap-4">
@@ -295,6 +409,14 @@ export function LibraryView({books, languages, onRefresh, onOpenBook}: LibraryVi
                 >
                   <BookOpen className="h-3.5 w-3.5" />
                   Ouvrir dans le lecteur
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFinished(selectedBook)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {selectedBook.is_finished ? 'Marquer en cours' : 'Marquer terminé'}
                 </button>
                 <button
                   type="button"

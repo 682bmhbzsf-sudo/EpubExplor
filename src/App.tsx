@@ -218,6 +218,7 @@ export default function App() {
             <LibraryView
               books={books}
               languages={statsData?.languages ?? []}
+              shelves={statsData?.shelves}
               onRefresh={() => void refreshAll()}
               onOpenBook={(bookId) => openChapterInReader(bookId, null, '')}
             />

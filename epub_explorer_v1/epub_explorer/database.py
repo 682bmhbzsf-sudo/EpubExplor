@@ -13,7 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from .models import ChapterData, ExtractedBook, ScanError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _REQUIRED_TABLES = {"books", "locations", "chapters", "schema_migrations"}
 
 
@@ -102,14 +102,27 @@ class DatabaseManager:
         self.last_migration_backup = verified
         return verified
 
+    @staticmethod
+    def _execute_statements(conn: sqlite3.Connection, statements: Tuple[str, ...]) -> None:
+        for stmt in statements:
+            conn.execute(stmt)
+
+    @staticmethod
+    def _table_columns(conn: sqlite3.Connection, table_name: str) -> Set[str]:
+        rows = conn.execute(f"PRAGMA table_info({table_name});").fetchall()
+        return {str(r[1]) for r in rows}
+
     def initialize_schema(self) -> None:
         with self._lock:
             current = self._get_current_schema_version()
-            if 0 < current < SCHEMA_VERSION and self.db_path.exists() and self.db_path.stat().st_size > 0:
-                self._backup_before_migration(current, SCHEMA_VERSION)
+            if current >= SCHEMA_VERSION:
+                return
 
-            with self.transaction() as conn:
-                conn.execute(
+            if self._conn.in_transaction:
+                self._conn.commit()
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                self._conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS schema_migrations (
                         version INTEGER PRIMARY KEY,
@@ -117,131 +130,232 @@ class DatabaseManager:
                     );
                     """
                 )
-                current = conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0] or 0
+                current = int(
+                    self._conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0] or 0
+                )
+                if 0 < current < SCHEMA_VERSION and self.db_path.exists() and self.db_path.stat().st_size > 0:
+                    self._backup_before_migration(current, SCHEMA_VERSION)
                 if current < 1:
-                    self._apply_v1_schema(conn)
-                    conn.execute(
-                        "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
+                    self._apply_v1_schema(self._conn)
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?);",
                         (1, utc_now_iso()),
                     )
                 if current < 2:
-                    self._apply_v2_schema(conn)
-                    conn.execute(
-                        "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
+                    self._apply_v2_schema(self._conn)
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?);",
                         (2, utc_now_iso()),
                     )
+                if current < 3:
+                    self._apply_v3_schema(self._conn)
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?);",
+                        (3, utc_now_iso()),
+                    )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def _apply_v3_schema(self, conn: sqlite3.Connection) -> None:
+        book_cols = self._table_columns(conn, "books")
+        if "description" not in book_cols:
+            conn.execute("ALTER TABLE books ADD COLUMN description TEXT NOT NULL DEFAULT '';")
+
+        hist_cols = self._table_columns(conn, "reading_history")
+        if "is_finished" not in hist_cols:
+            conn.execute("ALTER TABLE reading_history ADD COLUMN is_finished INTEGER NOT NULL DEFAULT 0;")
+
+        self._execute_statements(
+            conn,
+            (
+                """
+                CREATE TABLE IF NOT EXISTS scan_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scan_history_id INTEGER NOT NULL,
+                    file_path TEXT NOT NULL,
+                    volume_id TEXT NOT NULL,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    file_mtime REAL NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    error_message TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(scan_history_id, file_path),
+                    FOREIGN KEY (scan_history_id) REFERENCES scan_history(id) ON DELETE CASCADE
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_scan_queue_status ON scan_queue(scan_history_id, status, id);",
+                """
+                CREATE TABLE IF NOT EXISTS chapter_embeddings (
+                    chapter_id INTEGER NOT NULL,
+                    book_id INTEGER NOT NULL,
+                    model_name TEXT NOT NULL,
+                    dimension INTEGER NOT NULL,
+                    embedding BLOB NOT NULL,
+                    content_sha256 TEXT NOT NULL,
+                    excerpt TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (chapter_id, model_name),
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE,
+                    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_embeddings_model_book ON chapter_embeddings(model_name, book_id);",
+                "CREATE INDEX IF NOT EXISTS idx_books_last_indexed ON books(last_indexed DESC);",
+            ),
+        )
+
+        # Étendre chapters_fts avec book_description sans perdre de données
+        fts_cols = self._table_columns(conn, "chapters_fts")
+        if "book_description" not in fts_cols:
+            conn.execute("DROP TABLE IF EXISTS chapters_fts;")
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE chapters_fts USING fts5(
+                    chapter_id UNINDEXED,
+                    book_id UNINDEXED,
+                    book_title,
+                    book_authors,
+                    book_description,
+                    chapter_title,
+                    extracted_text,
+                    tokenize = 'unicode61 remove_diacritics 2'
+                );
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO chapters_fts (chapter_id, book_id, book_title, book_authors, book_description, chapter_title, extracted_text)
+                SELECT c.id, c.book_id, b.title, b.authors, b.description, c.chapter_title, c.extracted_text
+                FROM chapters c
+                JOIN books b ON b.id = c.book_id;
+                """
+            )
 
     def _apply_v2_schema(self, conn: sqlite3.Connection) -> None:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS scan_errors (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                scan_history_id INTEGER NOT NULL,
-                file_path TEXT NOT NULL,
-                message TEXT NOT NULL,
-                stage TEXT NOT NULL DEFAULT 'indexing',
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (scan_history_id) REFERENCES scan_history(id) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS idx_scan_errors_scan_id ON scan_errors(scan_history_id);
-            """
+        self._execute_statements(
+            conn,
+            (
+                """
+                CREATE TABLE IF NOT EXISTS scan_errors (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scan_history_id INTEGER NOT NULL,
+                    file_path TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    stage TEXT NOT NULL DEFAULT 'indexing',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (scan_history_id) REFERENCES scan_history(id) ON DELETE CASCADE
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_scan_errors_scan_id ON scan_errors(scan_history_id);",
+            ),
         )
 
     def _apply_v1_schema(self, conn: sqlite3.Connection) -> None:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS books (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                authors TEXT NOT NULL DEFAULT '',
-                publisher TEXT NOT NULL DEFAULT '',
-                language TEXT NOT NULL DEFAULT '',
-                publication_date TEXT NOT NULL DEFAULT '',
-                isbn TEXT NOT NULL DEFAULT '',
-                file_size INTEGER NOT NULL DEFAULT 0,
-                sha256 TEXT NOT NULL UNIQUE,
-                word_count INTEGER NOT NULL DEFAULT 0,
-                chapter_count INTEGER NOT NULL DEFAULT 0,
-                last_indexed TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'indexed'
-            );
-
-            CREATE TABLE IF NOT EXISTS locations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                book_id INTEGER NOT NULL,
-                file_path TEXT NOT NULL UNIQUE,
-                volume_id TEXT NOT NULL,
-                last_seen TEXT NOT NULL,
-                file_size INTEGER NOT NULL DEFAULT 0,
-                file_mtime REAL NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'available',
-                FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS chapters (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                book_id INTEGER NOT NULL,
-                chapter_order INTEGER NOT NULL,
-                chapter_title TEXT NOT NULL,
-                source_href TEXT NOT NULL,
-                extracted_text TEXT NOT NULL,
-                word_count INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(book_id, chapter_order),
-                FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS favorites (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                book_id INTEGER NOT NULL,
-                chapter_id INTEGER,
-                passage TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
-                FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS reading_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                book_id INTEGER NOT NULL UNIQUE,
-                chapter_id INTEGER,
-                reading_position REAL NOT NULL DEFAULT 0.0,
-                last_opened TEXT NOT NULL,
-                FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
-                FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS scan_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                volume_path TEXT NOT NULL,
-                started_at TEXT NOT NULL,
-                finished_at TEXT,
-                discovered_count INTEGER NOT NULL DEFAULT 0,
-                indexed_count INTEGER NOT NULL DEFAULT 0,
-                error_count INTEGER NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'running'
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_books_title ON books(title);
-            CREATE INDEX IF NOT EXISTS idx_books_authors ON books(authors);
-            CREATE INDEX IF NOT EXISTS idx_books_language ON books(language);
-            CREATE INDEX IF NOT EXISTS idx_books_status ON books(status);
-            CREATE INDEX IF NOT EXISTS idx_locations_book_id ON locations(book_id);
-            CREATE INDEX IF NOT EXISTS idx_locations_volume_id ON locations(volume_id);
-            CREATE INDEX IF NOT EXISTS idx_locations_status ON locations(status);
-            CREATE INDEX IF NOT EXISTS idx_chapters_book_id ON chapters(book_id);
-            CREATE INDEX IF NOT EXISTS idx_favorites_book_id ON favorites(book_id);
-            CREATE INDEX IF NOT EXISTS idx_reading_history_last_opened ON reading_history(last_opened DESC);
-
-            CREATE VIRTUAL TABLE IF NOT EXISTS chapters_fts USING fts5(
-                chapter_id UNINDEXED,
-                book_id UNINDEXED,
-                book_title,
-                book_authors,
-                chapter_title,
-                extracted_text,
-                tokenize = 'unicode61 remove_diacritics 2'
-            );
-            """
+        self._execute_statements(
+            conn,
+            (
+                """
+                CREATE TABLE IF NOT EXISTS books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    authors TEXT NOT NULL DEFAULT '',
+                    publisher TEXT NOT NULL DEFAULT '',
+                    language TEXT NOT NULL DEFAULT '',
+                    publication_date TEXT NOT NULL DEFAULT '',
+                    isbn TEXT NOT NULL DEFAULT '',
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    sha256 TEXT NOT NULL UNIQUE,
+                    word_count INTEGER NOT NULL DEFAULT 0,
+                    chapter_count INTEGER NOT NULL DEFAULT 0,
+                    last_indexed TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'indexed'
+                );
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS locations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id INTEGER NOT NULL,
+                    file_path TEXT NOT NULL UNIQUE,
+                    volume_id TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    file_mtime REAL NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'available',
+                    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+                );
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS chapters (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id INTEGER NOT NULL,
+                    chapter_order INTEGER NOT NULL,
+                    chapter_title TEXT NOT NULL,
+                    source_href TEXT NOT NULL,
+                    extracted_text TEXT NOT NULL,
+                    word_count INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(book_id, chapter_order),
+                    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+                );
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS favorites (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id INTEGER NOT NULL,
+                    chapter_id INTEGER,
+                    passage TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
+                );
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS reading_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id INTEGER NOT NULL UNIQUE,
+                    chapter_id INTEGER,
+                    reading_position REAL NOT NULL DEFAULT 0.0,
+                    last_opened TEXT NOT NULL,
+                    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL
+                );
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS scan_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    volume_path TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    discovered_count INTEGER NOT NULL DEFAULT 0,
+                    indexed_count INTEGER NOT NULL DEFAULT 0,
+                    error_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'running'
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_books_title ON books(title);",
+                "CREATE INDEX IF NOT EXISTS idx_books_authors ON books(authors);",
+                "CREATE INDEX IF NOT EXISTS idx_books_language ON books(language);",
+                "CREATE INDEX IF NOT EXISTS idx_books_status ON books(status);",
+                "CREATE INDEX IF NOT EXISTS idx_locations_book_id ON locations(book_id);",
+                "CREATE INDEX IF NOT EXISTS idx_locations_volume_id ON locations(volume_id);",
+                "CREATE INDEX IF NOT EXISTS idx_locations_status ON locations(status);",
+                "CREATE INDEX IF NOT EXISTS idx_chapters_book_id ON chapters(book_id);",
+                "CREATE INDEX IF NOT EXISTS idx_favorites_book_id ON favorites(book_id);",
+                "CREATE INDEX IF NOT EXISTS idx_reading_history_last_opened ON reading_history(last_opened DESC);",
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS chapters_fts USING fts5(
+                    chapter_id UNINDEXED,
+                    book_id UNINDEXED,
+                    book_title,
+                    book_authors,
+                    chapter_title,
+                    extracted_text,
+                    tokenize = 'unicode61 remove_diacritics 2'
+                );
+                """,
+            ),
         )
 
     # ── Gestion des livres et emplacements ────────────────────────────────────
@@ -311,7 +425,7 @@ class DatabaseManager:
                     """
                     UPDATE books
                     SET title = ?, authors = ?, publisher = ?, language = ?,
-                        publication_date = ?, isbn = ?, file_size = ?,
+                        publication_date = ?, isbn = ?, description = ?, file_size = ?,
                         word_count = ?, chapter_count = ?, last_indexed = ?, status = 'indexed'
                     WHERE id = ?;
                     """,
@@ -322,6 +436,7 @@ class DatabaseManager:
                         meta.language,
                         meta.publication_date,
                         meta.isbn,
+                        meta.description,
                         file_size,
                         extracted.word_count,
                         extracted.chapter_count,
@@ -329,14 +444,21 @@ class DatabaseManager:
                         book_id,
                     ),
                 )
-                self._replace_chapters(conn, book_id, meta.title, meta.authors, extracted.chapters)
+                self._replace_chapters(
+                    conn,
+                    book_id,
+                    meta.title,
+                    meta.authors,
+                    meta.description,
+                    extracted.chapters,
+                )
             else:
                 cur = conn.execute(
                     """
                     INSERT INTO books (
-                        title, authors, publisher, language, publication_date, isbn,
+                        title, authors, publisher, language, publication_date, isbn, description,
                         file_size, sha256, word_count, chapter_count, last_indexed, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexed');
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexed');
                     """,
                     (
                         meta.title,
@@ -345,6 +467,7 @@ class DatabaseManager:
                         meta.language,
                         meta.publication_date,
                         meta.isbn,
+                        meta.description,
                         file_size,
                         sha256,
                         extracted.word_count,
@@ -353,7 +476,14 @@ class DatabaseManager:
                     ),
                 )
                 book_id = int(cur.lastrowid)
-                self._replace_chapters(conn, book_id, meta.title, meta.authors, extracted.chapters)
+                self._replace_chapters(
+                    conn,
+                    book_id,
+                    meta.title,
+                    meta.authors,
+                    meta.description,
+                    extracted.chapters,
+                )
 
             conn.execute(
                 """
@@ -377,6 +507,7 @@ class DatabaseManager:
         book_id: int,
         book_title: str,
         book_authors: str,
+        book_description: str,
         chapters: List[ChapterData],
     ) -> None:
         conn.execute("DELETE FROM chapters_fts WHERE book_id = ?;", (book_id,))
@@ -392,10 +523,11 @@ class DatabaseManager:
             chapter_id = int(cur.lastrowid)
             conn.execute(
                 """
-                INSERT INTO chapters_fts (chapter_id, book_id, book_title, book_authors, chapter_title, extracted_text)
-                VALUES (?, ?, ?, ?, ?, ?);
+                INSERT INTO chapters_fts (
+                    chapter_id, book_id, book_title, book_authors, book_description, chapter_title, extracted_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?);
                 """,
-                (chapter_id, book_id, book_title, book_authors, ch.chapter_title, ch.extracted_text),
+                (chapter_id, book_id, book_title, book_authors, book_description, ch.chapter_title, ch.extracted_text),
             )
 
     def register_location(
@@ -498,15 +630,69 @@ class DatabaseManager:
             conn.execute("DELETE FROM chapters_fts WHERE book_id = ?;", (book_id,))
             conn.execute("DELETE FROM books WHERE id = ?;", (book_id,))
 
+    def _build_books_filter_sql(
+        self,
+        title_filter: str = "",
+        author_filter: str = "",
+        language_filter: str = "",
+        folder_filter: str = "",
+        volume_filter: str = "",
+        shelf: str = "all",
+    ) -> Tuple[str, List[Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if title_filter.strip():
+            clauses.append("(b.title LIKE ? ESCAPE '\\' OR b.description LIKE ? ESCAPE '\\')")
+            pat = f"%{_escape_like(title_filter.strip())}%"
+            params.extend([pat, pat])
+        if author_filter.strip():
+            clauses.append("b.authors LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like(author_filter.strip())}%")
+        if language_filter.strip():
+            clauses.append("LOWER(b.language) = LOWER(?)")
+            params.append(language_filter.strip())
+        if folder_filter.strip():
+            clauses.append(
+                "EXISTS (SELECT 1 FROM locations lf WHERE lf.book_id = b.id AND lf.file_path LIKE ? ESCAPE '\\')"
+            )
+            params.append(f"%{_escape_like(folder_filter.strip())}%")
+        if volume_filter.strip():
+            clauses.append("EXISTS (SELECT 1 FROM locations lv WHERE lv.book_id = b.id AND lv.volume_id = ?)")
+            params.append(volume_filter.strip())
+
+        shelf_key = (shelf or "all").strip().lower()
+        if shelf_key == "recent_opened":
+            clauses.append("EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id)")
+        elif shelf_key == "in_progress":
+            clauses.append(
+                "EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id AND rh.is_finished = 0 AND rh.reading_position > 0 AND rh.reading_position < 0.98)"
+            )
+        elif shelf_key == "finished":
+            clauses.append(
+                "EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id AND (rh.is_finished = 1 OR rh.reading_position >= 0.98))"
+            )
+        elif shelf_key == "favorites":
+            clauses.append("EXISTS (SELECT 1 FROM favorites fv WHERE fv.book_id = b.id)")
+        elif shelf_key == "unread":
+            clauses.append("NOT EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id)")
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return where_sql, params
+
     def list_books(
         self,
         title_filter: str = "",
         author_filter: str = "",
         language_filter: str = "",
         folder_filter: str = "",
+        volume_filter: str = "",
+        shelf: str = "all",
         sort_by: str = "title",
         sort_dir: str = "asc",
+        limit: Optional[int] = None,
+        offset: int = 0,
     ) -> List[Dict[str, Any]]:
+        shelf_key = (shelf or "all").strip().lower()
         allowed_sorts = {
             "title": "b.title COLLATE NOCASE",
             "authors": "b.authors COLLATE NOCASE",
@@ -514,40 +700,121 @@ class DatabaseManager:
             "chapter_count": "b.chapter_count",
             "last_indexed": "b.last_indexed",
             "publication_date": "b.publication_date",
+            "last_opened": "COALESCE(rh_cur.last_opened, '')",
         }
-        order_col = allowed_sorts.get(sort_by, "b.title COLLATE NOCASE")
-        direction = "DESC" if sort_dir.lower() == "desc" else "ASC"
+        if shelf_key == "recent_opened" and sort_by == "title":
+            order_col = "COALESCE(rh_cur.last_opened, '')"
+            direction = "DESC"
+        elif shelf_key == "recently_added" and sort_by == "title":
+            order_col = "b.last_indexed"
+            direction = "DESC"
+        else:
+            order_col = allowed_sorts.get(sort_by, "b.title COLLATE NOCASE")
+            direction = "DESC" if sort_dir.lower() == "desc" else "ASC"
 
-        clauses: List[str] = []
-        params: List[Any] = []
-        if title_filter.strip():
-            clauses.append("b.title LIKE ?")
-            params.append(f"%{title_filter.strip()}%")
-        if author_filter.strip():
-            clauses.append("b.authors LIKE ?")
-            params.append(f"%{author_filter.strip()}%")
-        if language_filter.strip():
-            clauses.append("LOWER(b.language) = LOWER(?)")
-            params.append(language_filter.strip())
-        if folder_filter.strip():
-            clauses.append(
-                "EXISTS (SELECT 1 FROM locations lf WHERE lf.book_id = b.id AND lf.file_path LIKE ?)"
-            )
-            params.append(f"%{folder_filter.strip()}%")
+        where_sql, params = self._build_books_filter_sql(
+            title_filter=title_filter,
+            author_filter=author_filter,
+            language_filter=language_filter,
+            folder_filter=folder_filter,
+            volume_filter=volume_filter,
+            shelf=shelf_key,
+        )
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = "LIMIT ? OFFSET ?"
+            params = list(params) + [max(1, min(500, int(limit))), max(0, int(offset))]
 
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = f"""
             SELECT b.*,
+                   rh_cur.chapter_id AS last_chapter_id,
+                   rh_cur.reading_position AS reading_position,
+                   rh_cur.last_opened AS last_opened,
+                   COALESCE(rh_cur.is_finished, 0) AS is_finished,
                    (SELECT file_path FROM locations l WHERE l.book_id = b.id
                     ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS primary_path,
+                   (SELECT volume_id FROM locations l WHERE l.book_id = b.id
+                    ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS primary_volume_id,
                    (SELECT status FROM locations l WHERE l.book_id = b.id
                     ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS location_status,
-                   (SELECT COUNT(*) FROM locations l WHERE l.book_id = b.id) AS location_count
+                   (SELECT COUNT(*) FROM locations l WHERE l.book_id = b.id) AS location_count,
+                   (SELECT COUNT(*) FROM favorites fv WHERE fv.book_id = b.id) AS favorite_count
             FROM books b
+            LEFT JOIN reading_history rh_cur ON rh_cur.book_id = b.id
             {where_sql}
-            ORDER BY {order_col} {direction}, b.id ASC;
+            ORDER BY {order_col} {direction}, b.id ASC
+            {limit_sql};
         """
         return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+    def list_books_paginated(
+        self,
+        title_filter: str = "",
+        author_filter: str = "",
+        language_filter: str = "",
+        folder_filter: str = "",
+        volume_filter: str = "",
+        shelf: str = "all",
+        sort_by: str = "title",
+        sort_dir: str = "asc",
+        page: int = 1,
+        page_size: int = 50,
+    ) -> Dict[str, Any]:
+        safe_page = max(1, int(page))
+        safe_size = max(1, min(200, int(page_size)))
+        where_sql, params = self._build_books_filter_sql(
+            title_filter=title_filter,
+            author_filter=author_filter,
+            language_filter=language_filter,
+            folder_filter=folder_filter,
+            volume_filter=volume_filter,
+            shelf=shelf,
+        )
+        total = int(
+            self._conn.execute(f"SELECT COUNT(*) FROM books b {where_sql};", params).fetchone()[0]
+        )
+        books = self.list_books(
+            title_filter=title_filter,
+            author_filter=author_filter,
+            language_filter=language_filter,
+            folder_filter=folder_filter,
+            volume_filter=volume_filter,
+            shelf=shelf,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            limit=safe_size,
+            offset=(safe_page - 1) * safe_size,
+        )
+        return {
+            "books": books,
+            "total": total,
+            "page": safe_page,
+            "page_size": safe_size,
+        }
+
+    def get_library_shelf_counts(self) -> Dict[str, int]:
+        row = self._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS all_count,
+                SUM(CASE WHEN rh.book_id IS NOT NULL THEN 1 ELSE 0 END) AS recent_opened,
+                SUM(CASE WHEN rh.book_id IS NOT NULL AND rh.is_finished = 0 AND rh.reading_position > 0 AND rh.reading_position < 0.98 THEN 1 ELSE 0 END) AS in_progress,
+                SUM(CASE WHEN rh.book_id IS NOT NULL AND (rh.is_finished = 1 OR rh.reading_position >= 0.98) THEN 1 ELSE 0 END) AS finished,
+                SUM(CASE WHEN EXISTS (SELECT 1 FROM favorites fv WHERE fv.book_id = b.id) THEN 1 ELSE 0 END) AS favorites,
+                SUM(CASE WHEN rh.book_id IS NULL THEN 1 ELSE 0 END) AS unread
+            FROM books b
+            LEFT JOIN reading_history rh ON rh.book_id = b.id;
+            """
+        ).fetchone()
+        return {
+            "all": int(row["all_count"] or 0),
+            "recent_opened": int(row["recent_opened"] or 0),
+            "in_progress": int(row["in_progress"] or 0),
+            "finished": int(row["finished"] or 0),
+            "favorites": int(row["favorites"] or 0),
+            "unread": int(row["unread"] or 0),
+            "recently_added": int(row["all_count"] or 0),
+        }
 
     def list_languages(self) -> List[str]:
         rows = self._conn.execute(
@@ -607,19 +874,58 @@ class DatabaseManager:
         book_id: int,
         chapter_id: Optional[int],
         reading_position: float,
+        is_finished: Optional[bool] = None,
     ) -> None:
         pos = max(0.0, min(1.0, float(reading_position)))
         with self.transaction() as conn:
+            if is_finished is None:
+                auto_fin = 1 if pos >= 0.99 else 0
+                conn.execute(
+                    """
+                    INSERT INTO reading_history (book_id, chapter_id, reading_position, last_opened, is_finished)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(book_id) DO UPDATE SET
+                        chapter_id = excluded.chapter_id,
+                        reading_position = excluded.reading_position,
+                        last_opened = excluded.last_opened,
+                        is_finished = CASE WHEN excluded.reading_position >= 0.99 THEN 1 ELSE reading_history.is_finished END;
+                    """,
+                    (book_id, chapter_id, pos, utc_now_iso(), auto_fin),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO reading_history (book_id, chapter_id, reading_position, last_opened, is_finished)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(book_id) DO UPDATE SET
+                        chapter_id = excluded.chapter_id,
+                        reading_position = excluded.reading_position,
+                        last_opened = excluded.last_opened,
+                        is_finished = excluded.is_finished;
+                    """,
+                    (book_id, chapter_id, pos, utc_now_iso(), 1 if is_finished else 0),
+                )
+
+    def set_book_finished(self, book_id: int, is_finished: bool) -> None:
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT chapter_id, reading_position FROM reading_history WHERE book_id = ?;",
+                (book_id,),
+            ).fetchone()
+            pos = 1.0 if is_finished else (
+                min(0.95, float(existing["reading_position"])) if existing else 0.0
+            )
+            ch_id = existing["chapter_id"] if existing else None
             conn.execute(
                 """
-                INSERT INTO reading_history (book_id, chapter_id, reading_position, last_opened)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO reading_history (book_id, chapter_id, reading_position, last_opened, is_finished)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(book_id) DO UPDATE SET
-                    chapter_id = excluded.chapter_id,
+                    is_finished = excluded.is_finished,
                     reading_position = excluded.reading_position,
                     last_opened = excluded.last_opened;
                 """,
-                (book_id, chapter_id, pos, utc_now_iso()),
+                (book_id, ch_id, pos, utc_now_iso(), 1 if is_finished else 0),
             )
 
     def get_reading_position(self, book_id: int) -> Optional[Dict[str, Any]]:
@@ -632,7 +938,7 @@ class DatabaseManager:
     def list_reading_history(self, limit: int = 50) -> List[Dict[str, Any]]:
         rows = self._conn.execute(
             """
-            SELECT h.id, h.book_id, h.chapter_id, h.reading_position, h.last_opened,
+            SELECT h.id, h.book_id, h.chapter_id, h.reading_position, h.last_opened, h.is_finished,
                    b.title AS book_title, b.authors AS book_authors, b.chapter_count,
                    c.chapter_title, c.chapter_order
             FROM reading_history h
@@ -755,24 +1061,221 @@ class DatabaseManager:
             "sqlite_version": sqlite3.sqlite_version,
         }
 
+    # ── File persistante d'indexation par lots (scan_queue) ───────────────────
+
+    def enqueue_scan_files(self, scan_id: int, items: List[Tuple[str, str, int, float]]) -> int:
+        if not items:
+            return 0
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO scan_queue (
+                    scan_history_id, file_path, volume_id, file_size, file_mtime, status, attempts, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?);
+                """,
+                [(scan_id, p, vol, int(sz), float(mt), now) for (p, vol, sz, mt) in items],
+            )
+        return len(items)
+
+    def reset_stale_queue_processing(self, scan_id: int) -> int:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """
+                UPDATE scan_queue
+                SET status = 'pending', updated_at = ?
+                WHERE scan_history_id = ? AND status = 'processing';
+                """,
+                (utc_now_iso(), scan_id),
+            )
+            return int(cur.rowcount)
+
+    def claim_scan_queue_batch(self, scan_id: int, batch_size: int = 25) -> List[Dict[str, Any]]:
+        size = max(1, min(500, int(batch_size)))
+        with self.transaction() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, file_path, volume_id, file_size, file_mtime, attempts
+                FROM scan_queue
+                WHERE scan_history_id = ? AND status = 'pending'
+                ORDER BY id ASC
+                LIMIT ?;
+                """,
+                (scan_id, size),
+            ).fetchall()
+            if not rows:
+                return []
+            now = utc_now_iso()
+            ids = [(now, int(r["id"])) for r in rows]
+            conn.executemany(
+                "UPDATE scan_queue SET status = 'processing', attempts = attempts + 1, updated_at = ? WHERE id = ?;",
+                ids,
+            )
+            return [dict(r) for r in rows]
+
+    def mark_scan_queue_batch_results(self, results: List[Tuple[int, str, str]]) -> None:
+        if not results:
+            return
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                UPDATE scan_queue
+                SET status = ?, error_message = ?, updated_at = ?
+                WHERE id = ?;
+                """,
+                [(st, msg[:500], now, int(qid)) for (qid, st, msg) in results],
+            )
+
+    def get_scan_queue_summary(self, scan_id: Optional[int] = None) -> Dict[str, int]:
+        if scan_id is not None:
+            rows = self._conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM scan_queue WHERE scan_history_id = ? GROUP BY status;",
+                (int(scan_id),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM scan_queue GROUP BY status;"
+            ).fetchall()
+        counts = {"pending": 0, "processing": 0, "done": 0, "error": 0, "total": 0}
+        for r in rows:
+            st = str(r["status"])
+            cnt = int(r["cnt"])
+            if st in counts:
+                counts[st] = cnt
+            counts["total"] += cnt
+        return counts
+
+    def list_resumable_scans(self, limit: int = 20) -> List[Dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT s.id, s.volume_path, s.started_at, s.finished_at, s.status,
+                   s.discovered_count, s.indexed_count, s.error_count,
+                   SUM(CASE WHEN q.status IN ('pending', 'processing') THEN 1 ELSE 0 END) AS pending_count,
+                   SUM(CASE WHEN q.status = 'done' THEN 1 ELSE 0 END) AS done_count,
+                   SUM(CASE WHEN q.status = 'error' THEN 1 ELSE 0 END) AS queue_error_count
+            FROM scan_history s
+            JOIN scan_queue q ON q.scan_history_id = s.id
+            GROUP BY s.id
+            HAVING pending_count > 0
+            ORDER BY s.started_at DESC, s.id DESC
+            LIMIT ?;
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_scan_queue_seen_paths(self, scan_id: int) -> Set[str]:
+        rows = self._conn.execute(
+            "SELECT file_path FROM scan_queue WHERE scan_history_id = ?;",
+            (int(scan_id),),
+        ).fetchall()
+        return {os.path.normpath(os.path.abspath(str(r["file_path"]))) for r in rows}
+
+    # ── Embeddings locaux (recherche sémantique optionnelle) ──────────────────
+
+    def upsert_chapter_embeddings(
+        self,
+        entries: List[Tuple[int, int, str, int, bytes, str, str]],
+    ) -> int:
+        if not entries:
+            return 0
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT INTO chapter_embeddings (
+                    chapter_id, book_id, model_name, dimension, embedding, content_sha256, excerpt, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(chapter_id, model_name) DO UPDATE SET
+                    book_id = excluded.book_id,
+                    dimension = excluded.dimension,
+                    embedding = excluded.embedding,
+                    content_sha256 = excluded.content_sha256,
+                    excerpt = excluded.excerpt,
+                    updated_at = excluded.updated_at;
+                """,
+                [(cid, bid, model, dim, blob, sha, exc, now) for (cid, bid, model, dim, blob, sha, exc) in entries],
+            )
+        return len(entries)
+
+    def get_chapters_pending_embeddings(
+        self,
+        model_name: str,
+        limit: int = 32,
+        book_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        params: List[Any] = [model_name]
+        book_clause = ""
+        if book_id is not None:
+            book_clause = "AND c.book_id = ?"
+            params.append(int(book_id))
+        params.append(max(1, min(500, int(limit))))
+        rows = self._conn.execute(
+            f"""
+            SELECT c.id AS chapter_id, c.book_id, c.chapter_title, c.extracted_text,
+                   b.title AS book_title, b.authors AS book_authors,
+                   e.content_sha256 AS existing_sha256
+            FROM chapters c
+            JOIN books b ON b.id = c.book_id
+            LEFT JOIN chapter_embeddings e ON e.chapter_id = c.id AND e.model_name = ?
+            WHERE (e.chapter_id IS NULL) {book_clause}
+            ORDER BY c.id ASC
+            LIMIT ?;
+            """,
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_semantic_index_stats(self, model_name: str = "") -> Dict[str, Any]:
+        total_chapters = int(self._conn.execute("SELECT COUNT(*) FROM chapters;").fetchone()[0])
+        if model_name:
+            indexed = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM chapter_embeddings WHERE model_name = ?;",
+                    (model_name,),
+                ).fetchone()[0]
+            )
+            models = [model_name] if indexed > 0 else []
+        else:
+            indexed = int(self._conn.execute("SELECT COUNT(*) FROM chapter_embeddings;").fetchone()[0])
+            models = [
+                str(r[0])
+                for r in self._conn.execute("SELECT DISTINCT model_name FROM chapter_embeddings ORDER BY model_name;").fetchall()
+            ]
+        return {
+            "total_chapters": total_chapters,
+            "indexed_chapters": indexed,
+            "pending_chapters": max(0, total_chapters - indexed) if model_name else max(0, total_chapters - indexed),
+            "models": models,
+        }
+
+    def clear_chapter_embeddings(self, model_name: str = "") -> int:
+        with self.transaction() as conn:
+            if model_name:
+                cur = conn.execute("DELETE FROM chapter_embeddings WHERE model_name = ?;", (model_name,))
+            else:
+                cur = conn.execute("DELETE FROM chapter_embeddings;")
+            return int(cur.rowcount)
+
     def rebuild_fts_index(self) -> int:
         with self.transaction() as conn:
             conn.execute("DELETE FROM chapters_fts;")
             rows = conn.execute(
                 """
-                SELECT c.id, c.book_id, b.title, b.authors, c.chapter_title, c.extracted_text
+                SELECT c.id, c.book_id, b.title, b.authors, b.description, c.chapter_title, c.extracted_text
                 FROM chapters c
                 JOIN books b ON b.id = c.book_id;
                 """
             ).fetchall()
-            for r in rows:
-                conn.execute(
-                    """
-                    INSERT INTO chapters_fts (chapter_id, book_id, book_title, book_authors, chapter_title, extracted_text)
-                    VALUES (?, ?, ?, ?, ?, ?);
-                    """,
-                    (r[0], r[1], r[2], r[3], r[4], r[5]),
-                )
+            conn.executemany(
+                """
+                INSERT INTO chapters_fts (
+                    chapter_id, book_id, book_title, book_authors, book_description, chapter_title, extracted_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?);
+                """,
+                rows,
+            )
             return len(rows)
 
     def check_integrity(self) -> Tuple[bool, str]:

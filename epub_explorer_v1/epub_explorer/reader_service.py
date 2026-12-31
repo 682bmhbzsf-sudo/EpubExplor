@@ -849,6 +849,20 @@ class EpubReaderService:
             clean_text, _title = extract_text_from_html(raw_bytes)
             return clean_text
 
+    def extract_page_list(self, epub_path: str | Path) -> List[Dict[str, str]]:
+        """Retourne la pagination imprimée (EPUB 3 page-list ou EPUB 2 NCX pageList) si présente."""
+        from .metadata_extractor import extract_metadata_from_opf
+
+        path = Path(epub_path)
+        if not path.exists():
+            return []
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                meta, _, _ = extract_metadata_from_opf(zf, path.stem)
+                return [{"label": p.label, "href": p.href} for p in meta.page_list]
+        except Exception:
+            return []
+
     def _resolve_relative(
         self,
         base_dir: str,

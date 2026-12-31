@@ -164,15 +164,17 @@ async function startServer() {
   // Stats et état général
   app.get('/api/stats', async (_req: Request, res: Response) => {
     try {
-      const [stats, semantic, languages] = await Promise.all([
+      const [stats, semantic, languages, shelves] = await Promise.all([
         runCli(['stats']),
         runCli(['semantic-status']),
         runCli(['languages']),
+        runCli(['shelf-counts']),
       ]);
       res.json({
         stats,
         semantic,
         languages: languages.languages ?? [],
+        shelves: shelves.shelves ?? {},
         sampleLibraryDir: SAMPLE_LIB_DIR,
         uploadsDir: UPLOADS_DIR,
       });
@@ -181,12 +183,16 @@ async function startServer() {
     }
   });
 
-  // Recherche FTS5
+  // Recherche FTS5 / Sémantique locale / Hybride
   app.get('/api/search', async (req: Request, res: Response) => {
     try {
       const q = String(req.query.q ?? '').trim();
       const modeRaw = String(req.query.mode ?? 'all');
       const mode = ['all', 'exact', 'any', 'boolean'].includes(modeRaw) ? modeRaw : 'all';
+      const engineRaw = String(req.query.engine ?? 'fts5');
+      const engine = ['fts5', 'semantic', 'hybrid'].includes(engineRaw) ? engineRaw : 'fts5';
+      const sortRaw = String(req.query.sort ?? 'relevance');
+      const sort = ['relevance', 'title', 'date', 'occurrences'].includes(sortRaw) ? sortRaw : 'relevance';
       const page = Math.max(1, Number(req.query.page ?? 1) || 1);
       const pageSize = Math.min(50, Math.max(1, Number(req.query.pageSize ?? 20) || 20));
       const args = [
@@ -195,6 +201,10 @@ async function startServer() {
         q,
         '--mode',
         mode,
+        '--engine',
+        engine,
+        '--sort',
+        sort,
         '--page',
         String(page),
         '--page-size',
@@ -215,6 +225,18 @@ async function startServer() {
       if (req.query.language) {
         args.push('--language', clampParam(req.query.language, 32));
       }
+      if (req.query.volume) {
+        args.push('--volume', clampParam(req.query.volume, 120));
+      }
+      if (req.query.status) {
+        const st = clampParam(req.query.status, 32);
+        if (['indexed', 'missing', 'in_progress', 'finished', 'unread', 'favorites'].includes(st)) {
+          args.push('--status', st);
+        }
+      }
+      if (req.query.groupByBook === 'true' || req.query.groupByBook === '1') {
+        args.push('--group-by-book');
+      }
       const data = await runCli(args);
       res.json(data);
     } catch (err) {
@@ -222,7 +244,7 @@ async function startServer() {
     }
   });
 
-  // Bibliothèque
+  // Bibliothèque (avec étagères et pagination SQLite)
   app.get('/api/books', async (req: Request, res: Response) => {
     try {
       const args = ['books'];
@@ -230,11 +252,37 @@ async function startServer() {
       if (req.query.author) args.push('--author', clampParam(req.query.author));
       if (req.query.language) args.push('--language', clampParam(req.query.language, 32));
       if (req.query.folder) args.push('--folder', clampParam(req.query.folder, 300));
+      if (req.query.volume) args.push('--volume', clampParam(req.query.volume, 120));
+      if (req.query.shelf) {
+        const sh = clampParam(req.query.shelf, 32);
+        if (['all', 'recent_opened', 'in_progress', 'finished', 'favorites', 'unread', 'recently_added'].includes(sh)) {
+          args.push('--shelf', sh);
+        }
+      }
       if (req.query.sort) args.push('--sort', clampParam(req.query.sort, 40));
       if (req.query.dir) args.push('--dir', clampParam(req.query.dir, 8));
+      if (req.query.page) {
+        const p = Math.max(1, Number(req.query.page) || 1);
+        const ps = Math.min(200, Math.max(1, Number(req.query.pageSize ?? 50) || 50));
+        args.push('--page', String(p), '--page-size', String(ps));
+      }
       res.json(await runCli(args));
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur bibliothèque'});
+    }
+  });
+
+  app.post('/api/books/:id/finished', requireMutationAccess, async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({error: 'Identifiant invalide'});
+        return;
+      }
+      const finished = req.body?.finished ? '1' : '0';
+      res.json(await runCli(['set-finished', '--book-id', String(id), '--finished', finished]));
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur mise à jour lecture'});
     }
   });
 
@@ -393,13 +441,18 @@ async function startServer() {
     }
   });
 
-  // Volumes Linux & scans
+  // Volumes Linux, scans et file persistante
   app.get('/api/volumes', async (_req: Request, res: Response) => {
     try {
-      const [vols, scanHistory] = await Promise.all([runCli(['volumes']), runCli(['scan-history'])]);
+      const [vols, scanHistory, resumable] = await Promise.all([
+        runCli(['volumes']),
+        runCli(['scan-history']),
+        runCli(['resumable-scans']),
+      ]);
       res.json({
         volumes: vols.volumes ?? [],
         scanHistory: scanHistory.history ?? [],
+        resumableScans: resumable.scans ?? [],
         managedFolders: [
           {label: 'Bibliothèque de démonstration', path: SAMPLE_LIB_DIR, volumeId: 'local-sample'},
           {label: 'Livres importés', path: UPLOADS_DIR, volumeId: 'web-upload'},
@@ -413,12 +466,27 @@ async function startServer() {
   app.post('/api/scan', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const target = String(req.body?.target ?? 'sample');
+      const batchSize = Math.max(1, Math.min(200, Number(req.body?.batchSize ?? 25) || 25));
       const folder = target === 'uploads' ? UPLOADS_DIR : SAMPLE_LIB_DIR;
       const volId = target === 'uploads' ? 'web-upload' : 'local-sample';
-      const summary = await runCli(['scan', '--path', folder, '--volume-id', volId]);
+      const summary = await runCli(['scan', '--path', folder, '--volume-id', volId, '--batch-size', String(batchSize)]);
       res.json(summary);
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur scan'});
+    }
+  });
+
+  app.post('/api/scan/resume', requireMutationAccess, async (req: Request, res: Response) => {
+    try {
+      const scanId = Number(req.body?.scanId);
+      if (!Number.isInteger(scanId) || scanId <= 0) {
+        res.status(400).json({error: 'Identifiant de scan invalide'});
+        return;
+      }
+      const batchSize = Math.max(1, Math.min(200, Number(req.body?.batchSize ?? 25) || 25));
+      res.json(await runCli(['resume-scan', '--scan-id', String(scanId), '--batch-size', String(batchSize)]));
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur reprise de scan'});
     }
   });
 
@@ -506,6 +574,24 @@ async function startServer() {
       res.json(await runCli(['rebuild-fts']));
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur reconstruction FTS5'});
+    }
+  });
+
+  app.post('/api/semantic/index', requireMutationAccess, async (req: Request, res: Response) => {
+    try {
+      const batchSize = Math.max(1, Math.min(64, Number(req.body?.batchSize ?? 16) || 16));
+      res.json(await runCli(['semantic-index', '--batch-size', String(batchSize)]));
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur indexation sémantique'});
+    }
+  });
+
+  app.post('/api/semantic/rebuild', requireMutationAccess, async (req: Request, res: Response) => {
+    try {
+      const batchSize = Math.max(1, Math.min(64, Number(req.body?.batchSize ?? 16) || 16));
+      res.json(await runCli(['semantic-rebuild', '--batch-size', String(batchSize)]));
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur reconstruction sémantique'});
     }
   });
 

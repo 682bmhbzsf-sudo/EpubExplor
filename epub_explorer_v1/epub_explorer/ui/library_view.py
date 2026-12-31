@@ -31,6 +31,9 @@ class LibraryView(QWidget):
         super().__init__(parent)
         self.db = db
         self._books = []
+        self._page = 1
+        self._page_size = 50
+        self._total_books = 0
         self._build_ui()
         self.refresh()
 
@@ -59,12 +62,23 @@ class LibraryView(QWidget):
         self.lang_combo.currentIndexChanged.connect(self.refresh)
         filters.addWidget(self.lang_combo)
 
+        self.shelf_combo = QComboBox()
+        self.shelf_combo.addItem("Tous", "all")
+        self.shelf_combo.addItem("Récents", "recent_opened")
+        self.shelf_combo.addItem("En cours", "in_progress")
+        self.shelf_combo.addItem("Terminés", "finished")
+        self.shelf_combo.addItem("Favoris", "favorites")
+        self.shelf_combo.addItem("Non lus", "unread")
+        self.shelf_combo.addItem("Ajoutés récemment", "recently_added")
+        self.shelf_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
+        filters.addWidget(self.shelf_combo)
+
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Tri : Titre", "title")
         self.sort_combo.addItem("Tri : Auteur", "authors")
         self.sort_combo.addItem("Tri : Mots", "word_count")
         self.sort_combo.addItem("Tri : Indexé récemment", "last_indexed")
-        self.sort_combo.currentIndexChanged.connect(self.refresh)
+        self.sort_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
         filters.addWidget(self.sort_combo)
         layout.addLayout(filters)
 
@@ -83,6 +97,10 @@ class LibraryView(QWidget):
         open_btn.clicked.connect(self._open_selected)
         actions.addWidget(open_btn)
 
+        finish_btn = QPushButton("Marquer terminé / En cours")
+        finish_btn.clicked.connect(self._toggle_finished_selected)
+        actions.addWidget(finish_btn)
+
         reindex_btn = QPushButton("Réindexer ce livre")
         reindex_btn.clicked.connect(self._reindex_selected)
         actions.addWidget(reindex_btn)
@@ -91,7 +109,25 @@ class LibraryView(QWidget):
         remove_btn.clicked.connect(self._remove_selected)
         actions.addWidget(remove_btn)
         actions.addStretch(1)
+
+        self.prev_btn = QPushButton("Précédent")
+        self.prev_btn.clicked.connect(lambda: self._change_page(-1))
+        actions.addWidget(self.prev_btn)
+        self.page_label = QLabel("Page 1 / 1")
+        actions.addWidget(self.page_label)
+        self.next_btn = QPushButton("Suivant")
+        self.next_btn.clicked.connect(lambda: self._change_page(1))
+        actions.addWidget(self.next_btn)
         layout.addLayout(actions)
+
+    def _reset_page_and_refresh(self) -> None:
+        self._page = 1
+        self.refresh()
+
+    def _change_page(self, delta: int) -> None:
+        total_pages = max(1, (self._total_books + self._page_size - 1) // self._page_size)
+        self._page = max(1, min(total_pages, self._page + delta))
+        self.refresh()
 
     def refresh(self) -> None:
         current_lang = str(self.lang_combo.currentData() or "")
@@ -105,15 +141,50 @@ class LibraryView(QWidget):
             self.lang_combo.setCurrentIndex(idx)
         self.lang_combo.blockSignals(False)
 
-        self._books = self.db.list_books(
+        counts = self.db.get_library_shelf_counts()
+        shelf_labels = {
+            "all": "Tous",
+            "recent_opened": "Récents",
+            "in_progress": "En cours",
+            "finished": "Terminés",
+            "favorites": "Favoris",
+            "unread": "Non lus",
+            "recently_added": "Ajoutés récemment",
+        }
+        self.shelf_combo.blockSignals(True)
+        for i in range(self.shelf_combo.count()):
+            key = str(self.shelf_combo.itemData(i))
+            if key in counts:
+                self.shelf_combo.setItemText(i, f"{shelf_labels[key]} ({counts[key]})")
+        self.shelf_combo.blockSignals(False)
+
+        sort_by = str(self.sort_combo.currentData() or "title")
+        sort_dir = "desc" if sort_by in {"word_count", "last_indexed"} else "asc"
+        paged = self.db.list_books_paginated(
             title_filter=self.title_input.text(),
             author_filter=self.author_input.text(),
             language_filter=str(self.lang_combo.currentData() or ""),
-            sort_by=str(self.sort_combo.currentData() or "title"),
+            shelf=str(self.shelf_combo.currentData() or "all"),
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            page=self._page,
+            page_size=self._page_size,
         )
+        rows = paged["books"]
+        total = int(paged["total"])
+        self._books = rows
+        self._total_books = total
+        total_pages = max(1, (total + self._page_size - 1) // self._page_size)
+        self.page_label.setText(f"Page {self._page} / {total_pages} ({total})")
+        self.prev_btn.setEnabled(self._page > 1)
+        self.next_btn.setEnabled(self._page < total_pages)
+
         self.table.setRowCount(len(self._books))
         for row_idx, book in enumerate(self._books):
-            self.table.setItem(row_idx, 0, QTableWidgetItem(str(book["title"])))
+            title_text = str(book["title"])
+            if book["is_finished"]:
+                title_text += " [Terminé]"
+            self.table.setItem(row_idx, 0, QTableWidgetItem(title_text))
             self.table.setItem(row_idx, 1, QTableWidgetItem(str(book["authors"] or "—")))
             self.table.setItem(row_idx, 2, QTableWidgetItem(str(book["language"] or "—")))
             self.table.setItem(row_idx, 3, QTableWidgetItem(str(book["chapter_count"])))
@@ -132,6 +203,16 @@ class LibraryView(QWidget):
         book_id = self._selected_book_id()
         if book_id is not None:
             self.open_book_requested.emit(book_id)
+
+    def _toggle_finished_selected(self) -> None:
+        row = self.table.currentRow()
+        if row < 0 or row >= len(self._books):
+            return
+        book = self._books[row]
+        next_state = not bool(book["is_finished"])
+        self.db.set_book_finished(int(book["id"]), next_state)
+        self.refresh()
+        self.library_changed.emit()
 
     def _reindex_selected(self) -> None:
         book_id = self._selected_book_id()

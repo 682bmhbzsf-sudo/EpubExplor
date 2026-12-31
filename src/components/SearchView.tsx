@@ -1,7 +1,7 @@
 import {useState, type FormEvent, type ReactNode} from 'react';
 import {Bookmark, Copy, Check, BookOpen, Search} from 'lucide-react';
 import {api} from '../api';
-import type {BookRecord, SearchHit, SearchMode, SearchResponse} from '../types';
+import type {BookRecord, SearchEngineMode, SearchHit, SearchMode, SearchResponse} from '../types';
 
 interface SearchViewProps {
   books: BookRecord[];
@@ -17,12 +17,29 @@ const MODE_OPTIONS: Array<{value: SearchMode; label: string}> = [
   {value: 'boolean', label: 'Booléen (AND / OR / NOT)'},
 ];
 
+const ENGINE_OPTIONS: Array<{value: SearchEngineMode; label: string}> = [
+  {value: 'fts5', label: 'Mots-clés (FTS5)'},
+  {value: 'hybrid', label: 'Hybride (RRF)'},
+  {value: 'semantic', label: 'Sémantique local'},
+];
+
 const EXAMPLE_QUERIES: Array<{label: string; q: string; mode: SearchMode}> = [
   {label: 'bibliotheque', q: 'bibliotheque', mode: 'all'},
   {label: 'pierre sèche', q: 'pierre sèche', mode: 'exact'},
   {label: 'courants AND salinite', q: 'courants AND salinite', mode: 'boolean'},
   {label: 'bibliotheque NOT provence', q: 'bibliotheque NOT provence', mode: 'boolean'},
 ];
+
+function originLabel(origin?: SearchHit['origin']): string {
+  switch (origin) {
+    case 'hybrid':
+      return 'Hybride';
+    case 'semantic':
+      return 'Sémantique';
+    default:
+      return 'FTS5';
+  }
+}
 
 function renderHighlightedExcerpt(snippetHtml: string): ReactNode {
   // Décode les entités échappées par Python et rend uniquement <mark> en JSX sûr (aucune injection HTML brute)
@@ -46,6 +63,10 @@ function renderHighlightedExcerpt(snippetHtml: string): ReactNode {
 export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: SearchViewProps) {
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<SearchMode>('all');
+  const [engine, setEngine] = useState<SearchEngineMode>('fts5');
+  const [sortBy, setSortBy] = useState<'relevance' | 'title' | 'date' | 'occurrences'>('relevance');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [groupByBook, setGroupByBook] = useState(false);
   const [bookId, setBookId] = useState<number | null>(null);
   const [authorFilter, setAuthorFilter] = useState('');
   const [titleFilter, setTitleFilter] = useState('');
@@ -56,7 +77,17 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savedFavKey, setSavedFavKey] = useState<string | null>(null);
 
-  async function executeSearch(nextQuery = query, nextMode = mode, nextPage = 1) {
+  async function executeSearch(
+    nextQuery = query,
+    nextMode = mode,
+    nextPage = 1,
+    overrides?: {
+      engine?: SearchEngineMode;
+      sort?: 'relevance' | 'title' | 'date' | 'occurrences';
+      status?: string;
+      groupByBook?: boolean;
+    },
+  ) {
     const trimmed = nextQuery.trim();
     if (!trimmed) {
       setResponse(null);
@@ -69,6 +100,10 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
       const data = await api.search({
         q: trimmed,
         mode: nextMode,
+        engine: overrides?.engine ?? engine,
+        sort: overrides?.sort ?? sortBy,
+        status: overrides?.status ?? statusFilter,
+        groupByBook: overrides?.groupByBook ?? groupByBook,
         page: nextPage,
         pageSize: 20,
         bookId,
@@ -146,24 +181,46 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-          {MODE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => {
-                setMode(opt.value);
-                if (query.trim()) void executeSearch(query, opt.value, 1);
-              }}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                mode === opt.value
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {MODE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setMode(opt.value);
+                  if (query.trim()) void executeSearch(query, opt.value, 1);
+                }}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  mode === opt.value
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {ENGINE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setEngine(opt.value);
+                  if (query.trim()) void executeSearch(query, mode, 1, {engine: opt.value});
+                }}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  engine === opt.value
+                    ? 'bg-white text-[#1F4E5F] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -207,6 +264,56 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
           </select>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filtrer par statut de lecture"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                if (query.trim()) void executeSearch(query, mode, 1, {status: e.target.value});
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+            >
+              <option value="">Tous statuts</option>
+              <option value="in_progress">En cours</option>
+              <option value="finished">Terminés</option>
+              <option value="favorites">Favoris</option>
+              <option value="unread">Non lus</option>
+              <option value="missing">Emplacements absents</option>
+            </select>
+
+            <select
+              aria-label="Trier les résultats"
+              value={sortBy}
+              onChange={(e) => {
+                const nextSort = e.target.value as typeof sortBy;
+                setSortBy(nextSort);
+                if (query.trim()) void executeSearch(query, mode, 1, {sort: nextSort});
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+            >
+              <option value="relevance">Tri : Pertinence</option>
+              <option value="title">Tri : Titre</option>
+              <option value="date">Tri : Date d&apos;indexation</option>
+              <option value="occurrences">Tri : Occurrences (page)</option>
+            </select>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={groupByBook}
+              onChange={(e) => {
+                setGroupByBook(e.target.checked);
+                if (query.trim()) void executeSearch(query, mode, 1, {groupByBook: e.target.checked});
+              }}
+              className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F4E5F] focus:ring-[#1F4E5F]"
+            />
+            Regrouper par livre
+          </label>
+        </div>
+
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
           <span>Exemples :</span>
           {EXAMPLE_QUERIES.map((ex) => (
@@ -240,6 +347,10 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
               <strong className="font-semibold text-slate-900">{response.total_books}</strong> livre{response.total_books > 1 ? 's' : ''}
               <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
               <span>{response.elapsed_ms.toFixed(1)} ms</span>
+              <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
+              <span className="text-xs text-slate-500">
+                Moteur : {response.search_engine === 'hybrid' ? 'Hybride (RRF)' : response.search_engine === 'semantic' ? 'Sémantique local' : 'FTS5'}
+              </span>
             </div>
             {response.fts_expression && (
               <div className="font-mono text-xs text-slate-500">
@@ -262,6 +373,10 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
               {response.hits.map((hit) => {
                 const key = `${hit.book_id}-${hit.chapter_id}`;
+                const scoreParts: string[] = [];
+                if (typeof hit.hybrid_score === 'number') scoreParts.push(`RRF ${hit.hybrid_score.toFixed(4)}`);
+                if (typeof hit.semantic_score === 'number') scoreParts.push(`cos ${hit.semantic_score.toFixed(3)}`);
+                if (typeof hit.fts_score === 'number') scoreParts.push(`BM25 ${hit.fts_score.toFixed(2)}`);
                 return (
                   <article key={key} className="space-y-2.5 p-5">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -269,7 +384,21 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                         {hit.title}
                       </h2>
                       <div className="text-xs text-slate-500 tabular-nums">
+                        <span className="font-medium text-[#1F4E5F]">{originLabel(hit.origin)}</span>
+                        {scoreParts.length > 0 && (
+                          <>
+                            <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                            <span className="font-mono text-[11px]">{scoreParts.join(' · ')}</span>
+                          </>
+                        )}
+                        <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
                         {hit.occurrence_count} occurrence{hit.occurrence_count > 1 ? 's' : ''}
+                        {hit.chapters_matched_in_book && hit.chapters_matched_in_book > 1 ? (
+                          <>
+                            <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                            {hit.chapters_matched_in_book} chap. correspondants
+                          </>
+                        ) : null}
                         {hit.language ? (
                           <>
                             <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>

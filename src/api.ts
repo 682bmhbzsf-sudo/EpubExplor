@@ -1,10 +1,13 @@
 import type {
   BookRecord,
   FavoriteEntry,
+  LibraryShelf,
   ReaderPayload,
   ReadingHistoryEntry,
+  ResumableScanEntry,
   ScanErrorEntry,
   ScanHistoryEntry,
+  SearchEngineMode,
   SearchMode,
   SearchResponse,
   StatsResponse,
@@ -26,36 +29,69 @@ export const api = {
   search: (params: {
     q: string;
     mode: SearchMode;
+    engine?: SearchEngineMode;
+    sort?: 'relevance' | 'title' | 'date' | 'occurrences';
+    groupByBook?: boolean;
     page?: number;
     pageSize?: number;
     bookId?: number | null;
     author?: string;
     title?: string;
     language?: string;
+    volume?: string;
+    status?: string;
   }) => {
     const sp = new URLSearchParams();
     sp.set('q', params.q);
     sp.set('mode', params.mode);
+    if (params.engine) sp.set('engine', params.engine);
+    if (params.sort) sp.set('sort', params.sort);
+    if (params.groupByBook) sp.set('groupByBook', 'true');
     sp.set('page', String(params.page ?? 1));
     sp.set('pageSize', String(params.pageSize ?? 20));
     if (params.bookId) sp.set('bookId', String(params.bookId));
     if (params.author) sp.set('author', params.author);
     if (params.title) sp.set('title', params.title);
     if (params.language) sp.set('language', params.language);
+    if (params.volume) sp.set('volume', params.volume);
+    if (params.status) sp.set('status', params.status);
     return requestJson<SearchResponse>(`/api/search?${sp.toString()}`);
   },
 
-  listBooks: (params?: {title?: string; author?: string; language?: string; sort?: string; dir?: string}) => {
+  listBooks: (params?: {
+    title?: string;
+    author?: string;
+    language?: string;
+    volume?: string;
+    shelf?: LibraryShelf;
+    sort?: string;
+    dir?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const sp = new URLSearchParams();
     if (params?.title) sp.set('title', params.title);
     if (params?.author) sp.set('author', params.author);
     if (params?.language) sp.set('language', params.language);
+    if (params?.volume) sp.set('volume', params.volume);
+    if (params?.shelf) sp.set('shelf', params.shelf);
     if (params?.sort) sp.set('sort', params.sort);
     if (params?.dir) sp.set('dir', params.dir);
-    return requestJson<{books: BookRecord[]}>(`/api/books?${sp.toString()}`);
+    if (params?.page) sp.set('page', String(params.page));
+    if (params?.pageSize) sp.set('pageSize', String(params.pageSize));
+    return requestJson<{books: BookRecord[]; total?: number; page?: number; page_size?: number}>(
+      `/api/books?${sp.toString()}`,
+    );
   },
 
   getBook: (id: number) => requestJson<{book: BookRecord}>(`/api/books/${id}`),
+
+  setBookFinished: (id: number, finished: boolean) =>
+    requestJson<{ok: boolean; is_finished: boolean}>(`/api/books/${id}/finished`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({finished}),
+    }),
 
   reindexBook: (id: number) =>
     requestJson<{outcome: string}>(`/api/books/${id}/reindex`, {method: 'POST'}),
@@ -98,10 +134,11 @@ export const api = {
     requestJson<{
       volumes: VolumeInfo[];
       scanHistory: ScanHistoryEntry[];
+      resumableScans?: ResumableScanEntry[];
       managedFolders: Array<{label: string; path: string; volumeId: string}>;
     }>('/api/volumes'),
 
-  runScan: (target: 'sample' | 'uploads') =>
+  runScan: (target: 'sample' | 'uploads', batchSize = 25) =>
     requestJson<{
       discovered_count: number;
       indexed_count: number;
@@ -112,6 +149,8 @@ export const api = {
       missing_count: number;
       preserved_count?: number;
       failed_dirs_count?: number;
+      pending_queue_count?: number;
+      batch_size?: number;
       error_count: number;
       status: string;
       error_details?: ScanErrorEntry[];
@@ -119,7 +158,22 @@ export const api = {
     }>('/api/scan', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({target}),
+      body: JSON.stringify({target, batchSize}),
+    }),
+
+  resumeScan: (scanId: number, batchSize = 25) =>
+    requestJson<{
+      discovered_count: number;
+      indexed_count: number;
+      updated_count: number;
+      unchanged_count: number;
+      pending_queue_count?: number;
+      error_count: number;
+      status: string;
+    }>('/api/scan/resume', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({scanId, batchSize}),
     }),
 
   getScanErrors: (scanId?: number) => {
@@ -146,6 +200,26 @@ export const api = {
 
   rebuildFts: () =>
     requestJson<{reindexed_chapters: number}>('/api/maintenance/rebuild-fts', {method: 'POST'}),
+
+  indexSemantic: (batchSize = 16) =>
+    requestJson<{ok: boolean; error?: string; indexed_now?: number; indexed_chapters?: number; total_chapters?: number}>(
+      '/api/semantic/index',
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({batchSize}),
+      },
+    ),
+
+  rebuildSemantic: (batchSize = 16) =>
+    requestJson<{ok: boolean; error?: string; indexed_now?: number; cleared_previous?: number}>(
+      '/api/semantic/rebuild',
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({batchSize}),
+      },
+    ),
 
   listProjectFiles: () => requestJson<{files: Array<{path: string; size: number}>}>('/api/project/files'),
 

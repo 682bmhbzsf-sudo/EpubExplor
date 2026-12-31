@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..config import AppConfig, ConfigManager
 from ..database import DatabaseManager
-from ..semantic_search import DisabledSemanticSearchBackend
+from ..semantic_search import create_default_semantic_backend, inspect_semantic_environment
 
 
 class SettingsView(QWidget):
@@ -78,12 +78,24 @@ class SettingsView(QWidget):
         excl_box.addWidget(save_btn)
         layout.addWidget(excl_group)
 
-        sem_group = QGroupBox("Recherche sémantique (préparation future)")
+        sem_group = QGroupBox("Recherche sémantique locale (optionnelle)")
         sem_box = QVBoxLayout(sem_group)
-        sem_label = QLabel(DisabledSemanticSearchBackend().status_description())
-        sem_label.setWordWrap(True)
-        sem_box.addWidget(sem_label)
+        self.sem_label = QLabel()
+        self.sem_label.setWordWrap(True)
+        sem_box.addWidget(self.sem_label)
+
+        sem_actions = QHBoxLayout()
+        self.sem_index_btn = QPushButton("Indexer par lots")
+        self.sem_index_btn.clicked.connect(self._index_semantic)
+        sem_actions.addWidget(self.sem_index_btn)
+
+        self.sem_rebuild_btn = QPushButton("Reconstruire l'index vectoriel")
+        self.sem_rebuild_btn.clicked.connect(self._rebuild_semantic)
+        sem_actions.addWidget(self.sem_rebuild_btn)
+        sem_actions.addStretch(1)
+        sem_box.addLayout(sem_actions)
         layout.addWidget(sem_group)
+        self._refresh_semantic_status()
 
         layout.addStretch(1)
 
@@ -106,3 +118,45 @@ class SettingsView(QWidget):
         self.config.excluded_paths = lines
         self.config_manager.save(self.config)
         QMessageBox.information(self, "Paramètres enregistrés", "Les dossiers exclus ont été sauvegardés.")
+
+    def _refresh_semantic_status(self) -> None:
+        info = inspect_semantic_environment(self.db, self.config.semantic_model_name)
+        idx = info.get("index_stats", {})
+        self.sem_label.setText(
+            f"{info.get('description', '')}\n"
+            f"Modèle : {info.get('model_name')} · "
+            f"Chapitres vectorisés : {idx.get('indexed_chapters', 0)} / {idx.get('total_chapters', 0)}"
+        )
+        enabled = bool(info.get("available"))
+        self.sem_index_btn.setEnabled(enabled)
+        self.sem_rebuild_btn.setEnabled(enabled)
+
+    def _index_semantic(self) -> None:
+        backend = create_default_semantic_backend(
+            self.db,
+            model_name=self.config.semantic_model_name,
+            local_only=self.config.semantic_local_only,
+        )
+        if not backend.is_available():
+            QMessageBox.warning(self, "Recherche sémantique", backend.status_description())
+            return
+        res = backend.index_pending_batch(batch_size=self.config.semantic_batch_size)
+        self._refresh_semantic_status()
+        QMessageBox.information(self, "Indexation sémantique", f"{res.get('indexed_now', 0)} chapitre(s) vectorisé(s).")
+
+    def _rebuild_semantic(self) -> None:
+        backend = create_default_semantic_backend(
+            self.db,
+            model_name=self.config.semantic_model_name,
+            local_only=self.config.semantic_local_only,
+        )
+        if not backend.is_available():
+            QMessageBox.warning(self, "Recherche sémantique", backend.status_description())
+            return
+        res = backend.rebuild_index(batch_size=self.config.semantic_batch_size)
+        self._refresh_semantic_status()
+        QMessageBox.information(
+            self,
+            "Reconstruction sémantique",
+            f"{res.get('cleared_previous', 0)} supprimé(s), {res.get('indexed_now', 0)} réindexé(s).",
+        )

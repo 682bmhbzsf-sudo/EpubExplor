@@ -37,11 +37,21 @@ export function HistoryView({history, onResume}: HistoryViewProps) {
               {history.map((item) => (
                 <tr key={item.id}>
                   <td className="px-4 py-3">
-                    <div className="font-medium text-slate-900">{item.book_title}</div>
+                    <div className="font-medium text-slate-900">
+                      {item.book_title}
+                      {item.is_finished ? (
+                        <span className="ml-2 text-[11px] font-normal text-emerald-700">Terminé</span>
+                      ) : null}
+                    </div>
                     <div className="text-xs text-slate-500">{item.book_authors || 'Auteur inconnu'}</div>
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-700">
                     {item.chapter_title ? `${item.chapter_order ?? ''}. ${item.chapter_title}` : '—'}
+                    {!item.is_finished && item.reading_position > 0 ? (
+                      <span className="ml-2 font-mono text-[11px] text-slate-400 tabular-nums">
+                        ({Math.round(item.reading_position * 100)} %)
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-500 tabular-nums">
                     {item.last_opened.replace('T', ' ').slice(0, 19)}

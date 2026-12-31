@@ -22,6 +22,7 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
   const [fileContent, setFileContent] = useState<string>('');
   const [testResult, setTestResult] = useState<{ok: boolean; elapsedMs: number; output: string} | null>(null);
   const [runningTests, setRunningTests] = useState(false);
+  const [runningSemantic, setRunningSemantic] = useState(false);
   const [release, setRelease] = useState<{
     version: string;
     filename: string;
@@ -72,6 +73,48 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
       onRefreshStats();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur reconstruction FTS5.');
+    }
+  }
+
+  async function handleIndexSemantic() {
+    setError(null);
+    setMaintenanceMsg(null);
+    setRunningSemantic(true);
+    try {
+      const res = await api.indexSemantic(16);
+      if (!res.ok) {
+        setError(res.error ?? 'Moteur sémantique indisponible sur cet environnement.');
+      } else {
+        setMaintenanceMsg(
+          `Indexation sémantique terminée : ${res.indexed_now ?? 0} chapitre(s) ajouté(s) (${res.indexed_chapters ?? 0}/${res.total_chapters ?? 0}).`,
+        );
+        onRefreshStats();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur indexation sémantique.');
+    } finally {
+      setRunningSemantic(false);
+    }
+  }
+
+  async function handleRebuildSemantic() {
+    setError(null);
+    setMaintenanceMsg(null);
+    setRunningSemantic(true);
+    try {
+      const res = await api.rebuildSemantic(16);
+      if (!res.ok) {
+        setError(res.error ?? 'Moteur sémantique indisponible sur cet environnement.');
+      } else {
+        setMaintenanceMsg(
+          `Index vectoriel reconstruit : ${res.cleared_previous ?? 0} supprimé(s), ${res.indexed_now ?? 0} réindexé(s).`,
+        );
+        onRefreshStats();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur reconstruction sémantique.');
+    } finally {
+      setRunningSemantic(false);
     }
   }
 
@@ -218,12 +261,71 @@ epub-explorer`}
         </div>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-        <h2 className="text-sm font-semibold text-slate-900">Recherche sémantique (préparation future)</h2>
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">Recherche sémantique locale (optionnelle)</h2>
+          <span className="text-xs font-medium text-slate-600">
+            {statsData?.semantic.available ? 'Active' : 'Inactive (repli FTS5)'}
+          </span>
+        </div>
         <p className="text-sm text-slate-600">
           {statsData?.semantic.description ??
-            'Module sémantique non activé en V1. Architecture prête pour brancher un moteur local ultérieurement.'}
+            'Moteur sémantique local optionnel basé sur sentence-transformers (aucun téléchargement automatique).'}
         </p>
+        {statsData?.semantic.index_stats && (
+          <div className="grid grid-cols-2 gap-4 border-y border-slate-100 py-3 text-xs sm:grid-cols-3">
+            <div>
+              <div className="text-slate-500">Chapitres vectorisés</div>
+              <div className="mt-0.5 font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                {statsData.semantic.index_stats.indexed_chapters} / {statsData.semantic.index_stats.total_chapters}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Modèle configuré</div>
+              <div className="mt-0.5 truncate font-mono text-[11px] font-medium text-slate-900" title={statsData.semantic.model_name}>
+                {statsData.semantic.model_name || '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Mode hors ligne</div>
+              <div className="mt-0.5 font-medium text-slate-900">
+                {statsData.semantic.local_only_default !== false ? 'local_files_only=True' : 'Réseau autorisé'}
+              </div>
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={runningSemantic || !statsData?.semantic.available}
+            onClick={() => void handleIndexSemantic()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Play className="h-3.5 w-3.5" />
+            Indexer par lots
+          </button>
+          <button
+            type="button"
+            disabled={runningSemantic || !statsData?.semantic.available}
+            onClick={() => void handleRebuildSemantic()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Reconstruire l&apos;index vectoriel
+          </button>
+        </div>
+        {statsData?.semantic.recommended_models && statsData.semantic.recommended_models.length > 0 && (
+          <div className="space-y-1 text-xs text-slate-500">
+            <div className="font-medium text-slate-700">Modèles multilingues recommandés (Debian 13) :</div>
+            <ul className="space-y-0.5">
+              {statsData.semantic.recommended_models.map((m) => (
+                <li key={m.id} className="font-mono text-[11px]">
+                  {m.id} — {m.dimension} dim, ~{m.size_approx} ({m.note})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">

@@ -52,6 +52,14 @@ class ChapterData:
 
 
 @dataclass
+class PageListEntry:
+    """Entrée de pagination imprimée (EPUB 3 page-list ou EPUB 2 NCX pageList)."""
+
+    label: str
+    href: str
+
+
+@dataclass
 class BookMetadata:
     """Métadonnées bibliographiques extraites d'un fichier EPUB."""
 
@@ -61,7 +69,9 @@ class BookMetadata:
     language: str = ""
     publication_date: str = ""
     isbn: str = ""
+    description: str = ""
     toc: List[TocEntry] = field(default_factory=list)
+    page_list: List[PageListEntry] = field(default_factory=list)
     spine_hrefs: List[str] = field(default_factory=list)
     epub_version: str = ""
 
@@ -79,7 +89,7 @@ class ExtractedBook:
 
 @dataclass
 class SearchQuery:
-    """Requête utilisateur structurée pour le moteur FTS5."""
+    """Requête utilisateur structurée pour le moteur FTS5 ou hybride."""
 
     raw_query: str
     mode: str = "all"  # all | exact | any | boolean
@@ -87,13 +97,17 @@ class SearchQuery:
     author_filter: str = ""
     title_filter: str = ""
     language_filter: str = ""
+    volume_filter: str = ""
+    status_filter: str = ""  # indexed | missing | in_progress | finished | unread | favorites
+    sort_by: str = "relevance"  # relevance | title | date | occurrences
+    group_by_book: bool = False
     page: int = 1
     page_size: int = 20
 
 
 @dataclass
 class SearchHit:
-    """Résultat individuel retourné par la recherche plein texte."""
+    """Résultat individuel retourné par la recherche plein texte, sémantique ou hybride."""
 
     book_id: int
     chapter_id: int
@@ -110,6 +124,12 @@ class SearchHit:
     file_path: str
     volume_id: str
     book_status: str
+    description: str = ""
+    origin: str = "fts5"  # fts5 | semantic | hybrid
+    fts_score: Optional[float] = None
+    semantic_score: Optional[float] = None
+    hybrid_score: Optional[float] = None
+    chapters_matched_in_book: int = 1
 
 
 @dataclass
@@ -124,6 +144,9 @@ class SearchResponse:
     fts_expression: str
     elapsed_ms: float
     warnings: List[str] = field(default_factory=list)
+    search_engine: str = "fts5"  # fts5 | semantic | hybrid
+    semantic_available: bool = False
+    semantic_model: str = ""
 
 
 @dataclass
@@ -150,6 +173,9 @@ class ScanSummary:
     preserved_count: int = 0
     failed_dirs_count: int = 0
     error_count: int = 0
+    batch_size: int = 25
+    resumed_from_queue: bool = False
+    pending_queue_count: int = 0
     status: str = "completed"
     errors: List[str] = field(default_factory=list)
     error_details: List[ScanError] = field(default_factory=list)

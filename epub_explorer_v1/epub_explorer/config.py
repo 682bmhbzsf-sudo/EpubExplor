@@ -93,6 +93,11 @@ class AppConfig:
     batch_size: int = 25
     follow_symlinks: bool = False
     max_epub_bytes: int = MAX_EPUB_FILE_SIZE_BYTES
+    # Recherche sémantique locale (aucun téléchargement automatique par défaut)
+    semantic_model_name: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    semantic_local_only: bool = True
+    semantic_batch_size: int = 16
+    semantic_max_chars: int = 2400
 
     def ensure_directories(self) -> None:
         Path(self.db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)

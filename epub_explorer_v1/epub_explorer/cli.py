@@ -14,15 +14,27 @@ from .indexer import LibraryIndexer
 from .models import SearchQuery
 from .reader_service import EpubReaderService
 from .search_engine import SearchEngine
-from .semantic_search import DisabledSemanticSearchBackend
+from .semantic_search import (
+    DEFAULT_SEMANTIC_MODEL,
+    HybridSearchEngine,
+    LocalSemanticSearchBackend,
+    create_default_semantic_backend,
+    inspect_semantic_environment,
+)
 from .volume_scanner import VolumeScanner
 
 
 def _to_jsonable(obj: Any) -> Any:
-    if dataclasses.is_dataclass(obj):
-        return dataclasses.asdict(obj)
-    if isinstance(obj, list):
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return _to_jsonable(dataclasses.asdict(obj))
+    if isinstance(obj, dict):
+        return {k: _to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
         return [_to_jsonable(i) for i in obj]
+    if isinstance(obj, set):
+        return [_to_jsonable(i) for i in sorted(obj, key=str)]
+    if isinstance(obj, Path):
+        return str(obj)
     return obj
 
 
@@ -38,20 +50,41 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("volumes")
     sub.add_parser("stats")
-    sub.add_parser("semantic-status")
+    p_sem_status = sub.add_parser("semantic-status")
+    p_sem_status.add_argument("--model", default=DEFAULT_SEMANTIC_MODEL)
+    p_sem_idx = sub.add_parser("semantic-index")
+    p_sem_idx.add_argument("--model", default=DEFAULT_SEMANTIC_MODEL)
+    p_sem_idx.add_argument("--batch-size", type=int, default=16)
+    p_sem_idx.add_argument("--max-chapters", type=int, default=None)
+    p_sem_idx.add_argument("--allow-download", action="store_true")
+    p_sem_reb = sub.add_parser("semantic-rebuild")
+    p_sem_reb.add_argument("--model", default=DEFAULT_SEMANTIC_MODEL)
+    p_sem_reb.add_argument("--batch-size", type=int, default=16)
+    p_sem_reb.add_argument("--allow-download", action="store_true")
+
     sub.add_parser("integrity")
     sub.add_parser("rebuild-fts")
     sub.add_parser("scan-history")
+    sub.add_parser("resumable-scans")
+    p_qstatus = sub.add_parser("queue-status")
+    p_qstatus.add_argument("--scan-id", type=int, default=None)
     p_scan_errors = sub.add_parser("scan-errors")
     p_scan_errors.add_argument("--scan-id", type=int, default=None)
     sub.add_parser("favorites")
     sub.add_parser("history")
     sub.add_parser("languages")
+    sub.add_parser("shelf-counts")
 
     p_scan = sub.add_parser("scan")
     p_scan.add_argument("--path", required=True)
     p_scan.add_argument("--volume-id", default="local")
     p_scan.add_argument("--exclude", action="append", default=[])
+    p_scan.add_argument("--batch-size", type=int, default=25)
+    p_scan.add_argument("--max-items", type=int, default=None)
+
+    p_resume = sub.add_parser("resume-scan")
+    p_resume.add_argument("--scan-id", type=int, required=True)
+    p_resume.add_argument("--batch-size", type=int, default=25)
 
     p_index_file = sub.add_parser("index-file")
     p_index_file.add_argument("--path", required=True)
@@ -61,10 +94,16 @@ def main(argv: list[str] | None = None) -> int:
     p_search = sub.add_parser("search")
     p_search.add_argument("--query", required=True)
     p_search.add_argument("--mode", default="all", choices=["all", "exact", "any", "boolean"])
+    p_search.add_argument("--engine", default="fts5", choices=["fts5", "semantic", "hybrid"])
+    p_search.add_argument("--model", default=DEFAULT_SEMANTIC_MODEL)
     p_search.add_argument("--book-id", type=int, default=None)
     p_search.add_argument("--author", default="")
     p_search.add_argument("--title", default="")
     p_search.add_argument("--language", default="")
+    p_search.add_argument("--volume", default="")
+    p_search.add_argument("--status", default="")
+    p_search.add_argument("--sort", default="relevance", choices=["relevance", "title", "date", "occurrences"])
+    p_search.add_argument("--group-by-book", action="store_true")
     p_search.add_argument("--page", type=int, default=1)
     p_search.add_argument("--page-size", type=int, default=20)
 
@@ -73,8 +112,12 @@ def main(argv: list[str] | None = None) -> int:
     p_books.add_argument("--author", default="")
     p_books.add_argument("--language", default="")
     p_books.add_argument("--folder", default="")
+    p_books.add_argument("--volume", default="")
+    p_books.add_argument("--shelf", default="all")
     p_books.add_argument("--sort", default="title")
     p_books.add_argument("--dir", default="asc")
+    p_books.add_argument("--page", type=int, default=0)
+    p_books.add_argument("--page-size", type=int, default=50)
 
     p_book = sub.add_parser("book")
     p_book.add_argument("--id", type=int, required=True)
@@ -106,6 +149,10 @@ def main(argv: list[str] | None = None) -> int:
     p_pos.add_argument("--chapter-id", type=int, required=True)
     p_pos.add_argument("--position", type=float, required=True)
 
+    p_fin = sub.add_parser("set-finished")
+    p_fin.add_argument("--book-id", type=int, required=True)
+    p_fin.add_argument("--finished", type=int, choices=[0, 1], required=True)
+
     p_backup = sub.add_parser("backup")
     p_backup.add_argument("--dest", required=True)
 
@@ -118,9 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         _emit({"volumes": VolumeScanner().detect_volumes()})
         return 0
 
-    if args.cmd == "semantic-status":
-        backend = DisabledSemanticSearchBackend()
-        _emit({"available": backend.is_available(), "description": backend.status_description()})
+    if args.cmd == "semantic-status" and not args.db:
+        _emit(inspect_semantic_environment(db=None, model_name=args.model))
         return 0
 
     if not args.db:
@@ -131,6 +177,39 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "stats":
             _emit(db.get_stats())
+        elif args.cmd == "semantic-status":
+            _emit(inspect_semantic_environment(db=db, model_name=args.model))
+        elif args.cmd == "semantic-index":
+            backend = create_default_semantic_backend(
+                db,
+                model_name=args.model,
+                local_files_only=not args.allow_download,
+            )
+            if not isinstance(backend, LocalSemanticSearchBackend):
+                _emit({"ok": False, "error": backend.status_description()})
+                return 0
+            try:
+                res = backend.index_pending_batch(
+                    batch_size=args.batch_size,
+                    max_chapters=args.max_chapters,
+                )
+                _emit({"ok": True, **res})
+            except Exception as exc:
+                _emit({"ok": False, "error": str(exc)})
+        elif args.cmd == "semantic-rebuild":
+            backend = create_default_semantic_backend(
+                db,
+                model_name=args.model,
+                local_files_only=not args.allow_download,
+            )
+            if not isinstance(backend, LocalSemanticSearchBackend):
+                _emit({"ok": False, "error": backend.status_description()})
+                return 0
+            try:
+                res = backend.rebuild_index(batch_size=args.batch_size)
+                _emit({"ok": True, **res})
+            except Exception as exc:
+                _emit({"ok": False, "error": str(exc)})
         elif args.cmd == "integrity":
             ok, msg = db.check_integrity()
             _emit({"ok": ok, "result": msg})
@@ -139,46 +218,86 @@ def main(argv: list[str] | None = None) -> int:
             _emit({"reindexed_chapters": count})
         elif args.cmd == "scan-history":
             _emit({"history": db.list_scan_history()})
+        elif args.cmd == "resumable-scans":
+            _emit({"scans": db.list_resumable_scans()})
+        elif args.cmd == "queue-status":
+            _emit({"queue": db.get_scan_queue_summary(scan_id=args.scan_id)})
         elif args.cmd == "scan-errors":
             _emit({"errors": db.list_scan_errors(scan_history_id=args.scan_id)})
         elif args.cmd == "languages":
             _emit({"languages": db.list_languages()})
+        elif args.cmd == "shelf-counts":
+            _emit({"shelves": db.get_library_shelf_counts()})
         elif args.cmd == "scan":
-            indexer = LibraryIndexer(db, excluded_paths=args.exclude)
-            summary = indexer.scan_and_index(args.path, volume_id=args.volume_id)
+            indexer = LibraryIndexer(db, excluded_paths=args.exclude, batch_size=args.batch_size)
+            summary = indexer.scan_and_index(
+                args.path,
+                volume_id=args.volume_id,
+                batch_size=args.batch_size,
+                max_items=args.max_items,
+            )
+            _emit(summary)
+        elif args.cmd == "resume-scan":
+            indexer = LibraryIndexer(db, batch_size=args.batch_size)
+            summary = indexer.resume_scan(args.scan_id, batch_size=args.batch_size)
             _emit(summary)
         elif args.cmd == "index-file":
             indexer = LibraryIndexer(db)
             outcome = indexer.index_single_file(args.path, volume_id=args.volume_id, force_reindex=args.force)
             _emit({"outcome": outcome, "path": args.path})
         elif args.cmd == "search":
-            engine = SearchEngine(db)
-            res = engine.search(
-                SearchQuery(
-                    raw_query=args.query,
-                    mode=args.mode,
-                    book_id=args.book_id,
-                    author_filter=args.author,
-                    title_filter=args.title,
-                    language_filter=args.language,
-                    page=args.page,
-                    page_size=args.page_size,
-                )
+            sq = SearchQuery(
+                raw_query=args.query,
+                mode=args.mode,
+                book_id=args.book_id,
+                author_filter=args.author,
+                title_filter=args.title,
+                language_filter=args.language,
+                volume_filter=args.volume,
+                status_filter=args.status,
+                sort_by=args.sort,
+                group_by_book=args.group_by_book,
+                page=args.page,
+                page_size=args.page_size,
             )
+            if args.engine == "fts5":
+                res = SearchEngine(db).search(sq)
+            else:
+                sem_backend = create_default_semantic_backend(db, model_name=args.model, local_files_only=True)
+                hybrid = HybridSearchEngine(db, fts_engine=SearchEngine(db), semantic_backend=sem_backend)
+                res = hybrid.search_semantic_only(sq) if args.engine == "semantic" else hybrid.search_hybrid(sq)
             _emit(res)
         elif args.cmd == "books":
-            _emit(
-                {
-                    "books": db.list_books(
+            if args.page and args.page > 0:
+                _emit(
+                    db.list_books_paginated(
                         title_filter=args.title,
                         author_filter=args.author,
                         language_filter=args.language,
                         folder_filter=args.folder,
+                        volume_filter=args.volume,
+                        shelf=args.shelf,
                         sort_by=args.sort,
                         sort_dir=args.dir,
+                        page=args.page,
+                        page_size=args.page_size,
                     )
-                }
-            )
+                )
+            else:
+                _emit(
+                    {
+                        "books": db.list_books(
+                            title_filter=args.title,
+                            author_filter=args.author,
+                            language_filter=args.language,
+                            folder_filter=args.folder,
+                            volume_filter=args.volume,
+                            shelf=args.shelf,
+                            sort_by=args.sort,
+                            sort_dir=args.dir,
+                        )
+                    }
+                )
         elif args.cmd == "book":
             book = db.get_book_by_id(args.id)
             if not book:
@@ -216,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             available_loc = next((l for l in locations if Path(l["file_path"]).exists()), None)
             rendered = None
             speech_text = ""
+            page_list_mapped: list[dict[str, object]] = []
             if available_loc is not None:
                 try:
                     svc = EpubReaderService()
@@ -231,6 +351,24 @@ def main(argv: list[str] | None = None) -> int:
                         available_loc["file_path"],
                         target_ch["source_href"],
                     )
+                    raw_pages = svc.extract_page_list(available_loc["file_path"])
+                    href_to_ch = {str(c["source_href"]).lower(): c for c in chapters}
+                    for p in raw_pages:
+                        base_href = str(p["href"]).split("#", 1)[0].lower()
+                        ch_match = href_to_ch.get(base_href)
+                        if ch_match is None:
+                            ch_match = next(
+                                (c for k, c in href_to_ch.items() if k.endswith("/" + base_href) or base_href.endswith("/" + k)),
+                                None,
+                            )
+                        page_list_mapped.append(
+                            {
+                                "label": p["label"],
+                                "href": p["href"],
+                                "chapter_id": int(ch_match["id"]) if ch_match else None,
+                                "chapter_order": int(ch_match["chapter_order"]) if ch_match else None,
+                            }
+                        )
                 except Exception:
                     rendered = None
 
@@ -241,10 +379,12 @@ def main(argv: list[str] | None = None) -> int:
                         "title": book["title"],
                         "authors": book["authors"],
                         "language": book["language"],
+                        "description": book.get("description", ""),
                         "chapter_count": book["chapter_count"],
                         "word_count": book["word_count"],
                     },
                     "chapters": chapters,
+                    "page_list": page_list_mapped,
                     "active_chapter": full_ch,
                     "speech_text": speech_text or str((full_ch or {}).get("extracted_text") or ""),
                     "rendered_body_html": rendered["body_html"] if rendered else None,
@@ -272,6 +412,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "save-position":
             db.record_reading_position(args.book_id, args.chapter_id, args.position)
             _emit({"ok": True})
+        elif args.cmd == "set-finished":
+            db.set_book_finished(args.book_id, bool(args.finished))
+            _emit({"ok": True, "is_finished": bool(args.finished)})
         elif args.cmd == "backup":
             dest = db.backup_to(args.dest)
             _emit({"backup_path": str(dest)})

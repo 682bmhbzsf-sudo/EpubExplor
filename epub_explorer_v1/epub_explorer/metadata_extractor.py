@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import posixpath
 import re
 import urllib.parse
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .epub_detector import is_safe_zip_member_path
-from .models import BookMetadata, TocEntry
+from .models import BookMetadata, PageListEntry, TocEntry
 
 try:
     from ebooklib import epub  # type: ignore
@@ -41,6 +42,24 @@ def _normalize_href(base_dir: str, href: str) -> str:
     else:
         joined = unquoted
     return posixpath.normpath(joined).lstrip("./")
+
+
+def _clean_description(raw: str, max_len: int = 2000) -> str:
+    if not raw:
+        return ""
+    unescaped = html_lib.unescape(raw)
+    no_tags = re.sub(r"<[^>]+>", " ", unescaped)
+    normalized = re.sub(r"\s+", " ", no_tags).strip()
+    return normalized[:max_len]
+
+
+def _normalize_href_with_fragment(base_dir: str, href: str) -> str:
+    base_part, sep, frag = href.partition("#")
+    norm_base = _normalize_href(base_dir, base_part)
+    if not norm_base:
+        return ""
+    frag_clean = urllib.parse.unquote(frag).strip() if sep else ""
+    return f"{norm_base}#{frag_clean}" if frag_clean else norm_base
 
 
 def _extract_isbn(identifiers: List[str]) -> str:
@@ -198,6 +217,79 @@ def _parse_nav_xhtml_toc(zf: zipfile.ZipFile, nav_path: str) -> List[TocEntry]:
         return entries
 
 
+def _parse_ncx_page_list(zf: zipfile.ZipFile, ncx_path: str) -> List[PageListEntry]:
+    pages: List[PageListEntry] = []
+    if not ncx_path or ncx_path not in zf.namelist():
+        return pages
+    ncx_dir = posixpath.dirname(ncx_path)
+    try:
+        root = ET.fromstring(zf.read(ncx_path))
+    except Exception:
+        return pages
+    page_list_node = None
+    for elem in root.iter():
+        if elem.tag.endswith("pageList"):
+            page_list_node = elem
+            break
+    if page_list_node is None:
+        return pages
+    for target in page_list_node:
+        if not target.tag.endswith("pageTarget"):
+            continue
+        label_text = ""
+        src = ""
+        for sub in target:
+            if sub.tag.endswith("navLabel"):
+                for t in sub.iter():
+                    if t.tag.endswith("text") and t.text:
+                        label_text = t.text.strip()
+                        break
+            elif sub.tag.endswith("content"):
+                src = sub.attrib.get("src", "").strip()
+        if not label_text:
+            label_text = target.attrib.get("value", "").strip()
+        if label_text and src:
+            norm = _normalize_href_with_fragment(ncx_dir, src)
+            if norm:
+                pages.append(PageListEntry(label=label_text, href=norm))
+    return pages
+
+
+def _parse_nav_xhtml_page_list(zf: zipfile.ZipFile, nav_path: str) -> List[PageListEntry]:
+    pages: List[PageListEntry] = []
+    if not nav_path or nav_path not in zf.namelist():
+        return pages
+    nav_dir = posixpath.dirname(nav_path)
+    try:
+        raw = zf.read(nav_path).decode("utf-8", errors="replace")
+        root = ET.fromstring(raw)
+    except Exception:
+        return pages
+    page_nav = None
+    for elem in root.iter():
+        if elem.tag.endswith("nav"):
+            epub_type = (
+                elem.attrib.get("{http://www.idpf.org/2007/ops}type")
+                or elem.attrib.get("epub:type")
+                or ""
+            )
+            if "page-list" in epub_type.split():
+                page_nav = elem
+                break
+    if page_nav is None:
+        return pages
+    for elem in page_nav.iter():
+        if not elem.tag.endswith("a"):
+            continue
+        href = elem.attrib.get("href", "").strip()
+        label = "".join(elem.itertext()).strip()
+        if label and href:
+            norm = _normalize_href_with_fragment(nav_dir, href)
+            if norm:
+                pages.append(PageListEntry(label=label, href=norm))
+    return pages
+
+
 def extract_metadata_from_opf(zf: zipfile.ZipFile, fallback_title: str) -> Tuple[BookMetadata, Dict[str, str], str]:
     """
     Extrait les métadonnées complètes, le manifest {id: href} et le dossier OPF.
@@ -212,6 +304,7 @@ def extract_metadata_from_opf(zf: zipfile.ZipFile, fallback_title: str) -> Tuple
     languages: List[str] = []
     dates: List[str] = []
     identifiers: List[str] = []
+    descriptions: List[str] = []
 
     metadata_el = None
     manifest_el = None
@@ -243,6 +336,8 @@ def extract_metadata_from_opf(zf: zipfile.ZipFile, fallback_title: str) -> Tuple
                 dates.append(text)
             elif tag == "identifier":
                 identifiers.append(text)
+            elif tag == "description":
+                descriptions.append(text)
 
     manifest_map: Dict[str, str] = {}
     manifest_media: Dict[str, str] = {}
@@ -289,10 +384,14 @@ def extract_metadata_from_opf(zf: zipfile.ZipFile, fallback_title: str) -> Tuple
                     spine_hrefs.append(href)
 
     toc: List[TocEntry] = []
+    page_list: List[PageListEntry] = []
     if nav_href:
         toc = _parse_nav_xhtml_toc(zf, nav_href)
+        page_list = _parse_nav_xhtml_page_list(zf, nav_href)
     if not toc and ncx_href:
         toc = _parse_ncx_toc(zf, ncx_href)
+    if not page_list and ncx_href:
+        page_list = _parse_ncx_page_list(zf, ncx_href)
 
     title = titles[0] if titles else fallback_title
     meta = BookMetadata(
@@ -302,7 +401,9 @@ def extract_metadata_from_opf(zf: zipfile.ZipFile, fallback_title: str) -> Tuple
         language=languages[0] if languages else "",
         publication_date=dates[0] if dates else "",
         isbn=_extract_isbn(identifiers),
+        description=_clean_description(" ".join(descriptions)),
         toc=toc,
+        page_list=page_list,
         spine_hrefs=spine_hrefs,
         epub_version=epub_version,
     )
@@ -356,6 +457,7 @@ def _extract_with_ebooklib(file_path: Path) -> Optional[BookMetadata]:
         if item is not None and item.get_name():
             spine_hrefs.append(item.get_name())
 
+    descriptions = first_dc("description")
     return BookMetadata(
         title=titles[0] if titles else file_path.stem,
         authors=", ".join(dict.fromkeys(authors)),
@@ -363,6 +465,7 @@ def _extract_with_ebooklib(file_path: Path) -> Optional[BookMetadata]:
         language=languages[0] if languages else "",
         publication_date=dates[0] if dates else "",
         isbn=_extract_isbn(identifiers),
+        description=_clean_description(" ".join(descriptions)),
         toc=toc_entries,
         spine_hrefs=spine_hrefs,
     )

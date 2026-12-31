@@ -10,7 +10,7 @@
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#fonctionnalités-v1)
-[![Tests](https://img.shields.io/badge/unittest-14%2F14%20OK-2E7D32?style=flat-square)](#tests-automatisés)
+[![Tests](https://img.shields.io/badge/unittest-22%2F22%20OK-2E7D32?style=flat-square)](#tests-automatisés)
 
 </div>
 
@@ -137,4 +137,4 @@ Voir le détail exhaustif dans [CONTEXT.md](CONTEXT.md).
 
 - Les livres protégés par DRM sont volontairement ignorés et signalés comme non pris en charge.
 - Les fichiers EPUB dépassant 250 Mio ou présentant un ratio de compression suspect sont rejetés par sécurité.
-- La recherche sémantique n’est pas active dans cette V1 (interface abstraite préparée uniquement).
+- La recherche sémantique locale est optionnelle (`requirements-semantic.txt`, `docs/SEMANTIC_SEARCH.md`) et n’effectue **aucun téléchargement automatique** (`local_files_only=True`). Sans `sentence-transformers` ni modèle local, le moteur bascule proprement sur FTS5.

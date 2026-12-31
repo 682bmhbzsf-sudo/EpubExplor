@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import {HardDrive, RefreshCw, Play, Copy, Check, X} from 'lucide-react';
 import {api} from '../api';
-import type {ScanErrorEntry, ScanHistoryEntry, VolumeInfo} from '../types';
+import type {ResumableScanEntry, ScanErrorEntry, ScanHistoryEntry, VolumeInfo} from '../types';
 
 interface ScannerViewProps {
   onIndexUpdated: () => void;
@@ -18,6 +18,7 @@ interface LastScanResult {
   unchanged: number;
   duplicate: number;
   preserved: number;
+  pendingQueue: number;
   errors: number;
   status: string;
   scanId?: number;
@@ -42,9 +43,12 @@ function scanStatusLabel(status: string): string {
 export function ScannerView({onIndexUpdated}: ScannerViewProps) {
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [history, setHistory] = useState<ScanHistoryEntry[]>([]);
+  const [resumableScans, setResumableScans] = useState<ResumableScanEntry[]>([]);
   const [folders, setFolders] = useState<Array<{label: string; path: string; volumeId: string}>>([]);
+  const [batchSize, setBatchSize] = useState<number>(25);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState<string | null>(null);
+  const [resumingId, setResumingId] = useState<number | null>(null);
   const [lastResult, setLastResult] = useState<LastScanResult | null>(null);
   const [activeErrors, setActiveErrors] = useState<ScanErrorEntry[] | null>(null);
   const [activeErrorsTitle, setActiveErrorsTitle] = useState('');
@@ -58,6 +62,7 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
       const data = await api.getVolumes();
       setVolumes(data.volumes);
       setHistory(data.scanHistory);
+      setResumableScans(data.resumableScans ?? []);
       setFolders(data.managedFolders);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la détection des volumes.');
@@ -75,13 +80,14 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
     setLastResult(null);
     setError(null);
     try {
-      const summary = await api.runScan(target);
+      const summary = await api.runScan(target, batchSize);
       setLastResult({
         discovered: summary.discovered_count,
         indexed: summary.indexed_count,
         unchanged: summary.unchanged_count,
         duplicate: summary.duplicate_count,
         preserved: summary.preserved_count ?? 0,
+        pendingQueue: summary.pending_queue_count ?? 0,
         errors: summary.error_count,
         status: summary.status,
         scanId: summary.scan_history_id,
@@ -93,6 +99,32 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
       setError(err instanceof Error ? err.message : 'Erreur pendant le scan.');
     } finally {
       setScanning(null);
+    }
+  }
+
+  async function handleResumeScan(scanId: number) {
+    setResumingId(scanId);
+    setError(null);
+    try {
+      const summary = await api.resumeScan(scanId, batchSize);
+      setLastResult({
+        discovered: summary.discovered_count,
+        indexed: summary.indexed_count,
+        unchanged: summary.unchanged_count,
+        duplicate: 0,
+        preserved: 0,
+        pendingQueue: summary.pending_queue_count ?? 0,
+        errors: summary.error_count,
+        status: summary.status,
+        scanId,
+        errorDetails: [],
+      });
+      await load();
+      onIndexUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la reprise du scan.');
+    } finally {
+      setResumingId(null);
     }
   }
 
@@ -155,7 +187,8 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
           <div className="tabular-nums">
             <span className="font-semibold">{scanStatusLabel(lastResult.status)}</span> : {lastResult.discovered} détecté(s) ·{' '}
             {lastResult.indexed} indexé(s) · {lastResult.unchanged} inchangé(s) · {lastResult.duplicate} doublon(s)
-            {lastResult.preserved > 0 ? ` · ${lastResult.preserved} préservé(s)` : ''} ·{' '}
+            {lastResult.preserved > 0 ? ` · ${lastResult.preserved} préservé(s)` : ''}
+            {lastResult.pendingQueue > 0 ? ` · ${lastResult.pendingQueue} en file d’attente` : ''} ·{' '}
             {lastResult.errors > 0 ? (
               <button
                 type="button"
@@ -241,8 +274,52 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
         </div>
       )}
 
+      {resumableScans.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-amber-900">Scans interrompus reprenables (file persistante)</h2>
+          <div className="divide-y divide-amber-100 rounded-xl border border-amber-200 bg-amber-50/40">
+            {resumableScans.map((scan) => (
+              <div key={scan.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="truncate font-mono text-xs font-medium text-slate-900">{scan.volume_path}</div>
+                  <div className="text-xs text-slate-600 tabular-nums">
+                    Scan #{scan.id} · {scan.done_count} traité(s) · {scan.pending_count} restant(s) en file
+                    {scan.queue_error_count > 0 ? ` · ${scan.queue_error_count} erreur(s)` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={resumingId !== null || scanning !== null}
+                  onClick={() => void handleResumeScan(scan.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F4E5F] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A] disabled:opacity-60"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {resumingId === scan.id ? 'Reprise…' : 'Reprendre'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-slate-900">Dossiers indexables dans l&apos;atelier</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-slate-900">Dossiers indexables dans l&apos;atelier</h2>
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600">
+            <span>Taille de lot</span>
+            <select
+              value={batchSize}
+              onChange={(e) => setBatchSize(Number(e.target.value))}
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+            >
+              {[10, 25, 50, 100].map((size) => (
+                <option key={size} value={size}>
+                  {size} fichiers / lot
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
           {folders.map((folder) => {
             const targetKey = folder.volumeId === 'web-upload' ? 'uploads' : 'sample';

@@ -612,6 +612,449 @@ class TestEpubExplorer(unittest.TestCase):
         ok, _ = self.db.check_integrity()
         self.assertTrue(ok)
 
+    # 15. Concurrence d'initialisation v3 et sérialisation JSON CLI
+    def test_concurrent_schema_init_and_cli_jsonable(self) -> None:
+        import json
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+
+        from epub_explorer.cli import _to_jsonable
+        from epub_explorer.models import VolumeInfo
+
+        fresh_db = self.tmp_dir / "concurrent_v3.db"
+
+        def _open_and_query(_: int) -> int:
+            mgr = DatabaseManager(fresh_db)
+            try:
+                return mgr.get_stats()["books_count"]
+            finally:
+                mgr.close()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(_open_and_query, range(12)))
+        self.assertEqual(results, [0] * 12)
+
+        conn = sqlite3.connect(str(fresh_db))
+        try:
+            ver = conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0]
+            self.assertEqual(ver, 3)
+        finally:
+            conn.close()
+
+        vol = VolumeInfo(
+            volume_id="vol-ext4",
+            mount_point="/media/livres",
+            device="/dev/sdb1",
+            fs_type="ext4",
+            label="Livres",
+            is_external=True,
+            accessible=True,
+            total_bytes=1000,
+            free_bytes=500,
+        )
+        encoded = json.dumps(_to_jsonable({"volumes": [vol], "nested": {"path": Path("/tmp/a.epub")}}))
+        decoded = json.loads(encoded)
+        self.assertEqual(decoded["volumes"][0]["fs_type"], "ext4")
+        self.assertEqual(decoded["nested"]["path"], "/tmp/a.epub")
+
+    # 16. File d'attente persistante par lots et reprise après interruption
+    def test_batch_queue_and_resume_after_interruption(self) -> None:
+        indexer = LibraryIndexer(self.db, batch_size=2)
+        partial = indexer.scan_and_index(self.lib_dir, volume_id="vol-q", max_items=2)
+        self.assertEqual(partial.status, "partial")
+        self.assertEqual(partial.indexed_count, 2)
+        self.assertEqual(partial.pending_queue_count, 2)
+        self.assertEqual(self.db.get_stats()["books_count"], 2)
+
+        resumable = self.db.list_resumable_scans()
+        self.assertEqual(len(resumable), 1)
+        scan_id = int(resumable[0]["id"])
+        self.assertEqual(resumable[0]["pending_count"], 2)
+
+        resumed = indexer.resume_scan(scan_id, batch_size=2)
+        self.assertEqual(resumed.status, "completed")
+        self.assertEqual(resumed.indexed_count, 2)
+        self.assertEqual(resumed.pending_queue_count, 0)
+        self.assertEqual(self.db.get_stats()["books_count"], 4)
+        self.assertEqual(len(self.db.list_resumable_scans()), 0)
+
+    # 17. Migration v2 -> v3 non destructive avec sauvegarde et description FTS5
+    def test_v2_to_v3_migration_description_and_fts(self) -> None:
+        import sqlite3
+
+        v2_path = self.tmp_dir / "legacy_v2.db"
+        conn = sqlite3.connect(str(v2_path))
+        conn.executescript(
+            """
+            CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+            INSERT INTO schema_migrations VALUES (1, '2026-01-01T00:00:00+00:00');
+            INSERT INTO schema_migrations VALUES (2, '2026-01-02T00:00:00+00:00');
+            CREATE TABLE books (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, authors TEXT NOT NULL DEFAULT '',
+                publisher TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '',
+                publication_date TEXT NOT NULL DEFAULT '', isbn TEXT NOT NULL DEFAULT '',
+                file_size INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL UNIQUE,
+                word_count INTEGER NOT NULL DEFAULT 0, chapter_count INTEGER NOT NULL DEFAULT 0,
+                last_indexed TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexed'
+            );
+            CREATE TABLE locations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL,
+                file_path TEXT NOT NULL UNIQUE, volume_id TEXT NOT NULL,
+                last_seen TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0,
+                file_mtime REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'available'
+            );
+            CREATE TABLE chapters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL,
+                chapter_order INTEGER NOT NULL, chapter_title TEXT NOT NULL,
+                source_href TEXT NOT NULL, extracted_text TEXT NOT NULL,
+                word_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE favorites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL,
+                chapter_id INTEGER, passage TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE reading_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL UNIQUE,
+                chapter_id INTEGER, reading_position REAL NOT NULL DEFAULT 0.0,
+                last_opened TEXT NOT NULL
+            );
+            CREATE TABLE scan_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, volume_path TEXT NOT NULL,
+                started_at TEXT NOT NULL, finished_at TEXT,
+                discovered_count INTEGER NOT NULL DEFAULT 0, indexed_count INTEGER NOT NULL DEFAULT 0,
+                error_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running'
+            );
+            CREATE TABLE scan_errors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, scan_history_id INTEGER NOT NULL,
+                file_path TEXT NOT NULL, message TEXT NOT NULL,
+                stage TEXT NOT NULL DEFAULT 'indexing', created_at TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE chapters_fts USING fts5(
+                book_id UNINDEXED, chapter_id UNINDEXED,
+                book_title, book_authors, chapter_title, extracted_text,
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
+            INSERT INTO books (title, authors, language, sha256, word_count, chapter_count, last_indexed)
+            VALUES ('Roman V2', 'Auteur V2', 'fr', 'sha_v2_001', 5, 1, '2026-01-02T00:00:00+00:00');
+            INSERT INTO locations (book_id, file_path, volume_id, last_seen, file_size, file_mtime, status)
+            VALUES (1, '/tmp/roman_v2.epub', 'vol-v2', '2026-01-02T00:00:00+00:00', 100, 1.0, 'available');
+            INSERT INTO chapters (book_id, chapter_order, chapter_title, source_href, extracted_text, word_count)
+            VALUES (1, 1, 'Prologue', 'p1.xhtml', 'Un voyage sur la mer caline.', 5);
+            INSERT INTO chapters_fts (book_id, chapter_id, book_title, book_authors, chapter_title, extracted_text)
+            VALUES (1, 1, 'Roman V2', 'Auteur V2', 'Prologue', 'Un voyage sur la mer caline.');
+            INSERT INTO reading_history (book_id, chapter_id, reading_position, last_opened)
+            VALUES (1, 1, 0.42, '2026-01-02T01:00:00+00:00');
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        mgr = DatabaseManager(v2_path)
+        try:
+            self.assertIsNotNone(mgr.last_migration_backup)
+            self.assertTrue(mgr.last_migration_backup.exists())
+            ok, _ = mgr.check_integrity()
+            self.assertTrue(ok)
+            book = mgr.get_book_by_id(1)
+            self.assertIsNotNone(book)
+            self.assertEqual(book["description"], "")
+            pos = mgr.get_reading_position(1)
+            self.assertEqual(pos["is_finished"], 0)
+            self.assertAlmostEqual(pos["reading_position"], 0.42, places=2)
+            # Vérifie que les tables v3 existent et que FTS5 conserve l'ancien contenu
+            hits = SearchEngine(mgr).search(SearchQuery(raw_query="voyage"))
+            self.assertEqual(hits.total_results, 1)
+            self.assertEqual(mgr.get_scan_queue_summary()["total"], 0)
+            self.assertEqual(mgr.get_semantic_index_stats()["total_chapters"], 1)
+        finally:
+            mgr.close()
+
+    # 18. Recherche avancée : description, volume, statut, tri, groupement, pagination et échappement LIKE
+    def test_search_filters_sorting_group_by_book_and_pagination(self) -> None:
+        from epub_explorer.models import BookMetadata, ChapterData, ExtractedBook
+
+        meta = BookMetadata(
+            title="Traité du Désert",
+            authors="Inès%Test_Auteur",
+            publisher="Atelier",
+            language="fr",
+            description="Une fresque méditative sur la solitude et la mémoire oubliée.",
+        )
+        chapters = [
+            ChapterData(1, "Chapitre Un", "c1.xhtml", "Sable doré et vent silencieux.", 5),
+            ChapterData(2, "Chapitre Deux", "c2.xhtml", "Le vent silencieux traverse les dunes.", 6),
+        ]
+        extracted = ExtractedBook(metadata=meta, chapters=chapters, word_count=11, chapter_count=2)
+        book_id, _ = self.db.upsert_book_with_chapters(
+            extracted,
+            sha256="sha_desert_001",
+            file_size=1234,
+            file_path="/media/ext/desert.epub",
+            volume_id="vol-ext",
+            file_mtime=10.0,
+        )
+        self.db.record_reading_position(book_id, None, 0.5, is_finished=True)
+
+        engine = SearchEngine(self.db)
+        # Recherche dans dc:description
+        desc_res = engine.search(SearchQuery(raw_query="fresque meditative"))
+        self.assertEqual(desc_res.total_books, 1)
+        self.assertEqual(desc_res.hits[0].title, "Traité du Désert")
+
+        # Filtres combinés volume + statut + échappement LIKE (% et _)
+        filt_res = engine.search(
+            SearchQuery(
+                raw_query="silencieux",
+                volume_filter="vol-ext",
+                status_filter="finished",
+                author_filter="Inès%Test_Auteur",
+            )
+        )
+        self.assertEqual(filt_res.total_results, 2)
+        self.assertEqual(filt_res.hits[0].origin, "fts5")
+        self.assertIsNotNone(filt_res.hits[0].fts_score)
+
+        # Un motif LIKE non présent littéralement ne doit pas matcher tout
+        no_like = engine.search(SearchQuery(raw_query="silencieux", author_filter="InèsXTestYAuteur"))
+        self.assertEqual(no_like.total_results, 0)
+
+        # Regroupement par livre
+        grouped = engine.search(SearchQuery(raw_query="silencieux", group_by_book=True))
+        self.assertEqual(grouped.total_results, 1)
+        self.assertEqual(grouped.hits[0].chapters_matched_in_book, 2)
+
+        # Pagination + tri titre
+        p1 = engine.search(SearchQuery(raw_query="silencieux", sort_by="title", page=1, page_size=1))
+        p2 = engine.search(SearchQuery(raw_query="silencieux", sort_by="title", page=2, page_size=1))
+        self.assertEqual(len(p1.hits), 1)
+        self.assertEqual(len(p2.hits), 1)
+        self.assertNotEqual(p1.hits[0].chapter_id, p2.hits[0].chapter_id)
+
+    # 19. Indexation vectorielle locale, recherche hybride RRF, reconstruction et repli honnête
+    def test_semantic_vector_store_hybrid_rrf_and_fallback(self) -> None:
+        from epub_explorer.semantic_search import (
+            EmbeddingProvider,
+            HybridSearchEngine,
+            LocalSemanticSearchBackend,
+            SemanticSearchUnavailableError,
+        )
+
+        class DeterministicTestEmbedder(EmbeddingProvider):
+            model_name = "test-deterministic-3d"
+
+            def encode(self, texts):
+                vectors = []
+                for txt in texts:
+                    low = txt.lower()
+                    v_ocean = 1.0 if any(w in low for w in ("océan", "ocean", "mer", "courant", "solitude")) else 0.05
+                    v_arch = 1.0 if any(w in low for w in ("pierre", "architecture", "façade", "voûte")) else 0.05
+                    v_sys = 1.0 if any(w in low for w in ("sqlite", "index", "disque", "mémoire")) else 0.05
+                    vectors.append([v_ocean, v_arch, v_sys])
+                return vectors
+
+        LibraryIndexer(self.db).scan_and_index(self.lib_dir, volume_id="vol-sem")
+        provider = DeterministicTestEmbedder()
+        backend = LocalSemanticSearchBackend(self.db, provider)
+
+        first = backend.index_pending_batch(batch_size=3)
+        self.assertGreater(first["indexed_now"], 0)
+        self.assertEqual(first["pending_chapters"], 0)
+        # Re-lancer doit ignorer les chapitres déjà vectorisés
+        second = backend.index_pending_batch(batch_size=3)
+        self.assertEqual(second["indexed_now"], 0)
+
+        # Recherche sémantique pure sur un concept absent littéralement ("solitude")
+        hybrid = HybridSearchEngine(self.db, fts_engine=SearchEngine(self.db), semantic_backend=backend)
+        sem_res = hybrid.search_semantic_only(SearchQuery(raw_query="une histoire de solitude"))
+        self.assertGreater(sem_res.total_results, 0)
+        self.assertEqual(sem_res.search_engine, "semantic")
+        self.assertEqual(sem_res.hits[0].origin, "semantic")
+        self.assertIsNotNone(sem_res.hits[0].semantic_score)
+
+        # Recherche hybride RRF
+        hyb_res = hybrid.search_hybrid(SearchQuery(raw_query="courants ocean solitude"))
+        self.assertGreater(hyb_res.total_results, 0)
+        self.assertEqual(hyb_res.search_engine, "hybrid")
+        self.assertIn(hyb_res.hits[0].origin, {"hybrid", "semantic", "fts5"})
+        self.assertIsNotNone(hyb_res.hits[0].hybrid_score)
+
+        # Reconstruction complète de l'index vectoriel
+        rebuilt = backend.rebuild_index(batch_size=4)
+        self.assertEqual(rebuilt["cleared_previous"], first["total_chapters"])
+        self.assertEqual(rebuilt["indexed_now"], first["total_chapters"])
+
+        # Repli honnête sans modèle / dépendance
+        disabled = DisabledSemanticSearchBackend()
+        with self.assertRaises(SemanticSearchUnavailableError):
+            disabled.search("solitude")
+        fallback_engine = HybridSearchEngine(self.db, fts_engine=SearchEngine(self.db), semantic_backend=disabled)
+        fb = fallback_engine.search_hybrid(SearchQuery(raw_query="courants"))
+        self.assertEqual(fb.search_engine, "fts5")
+        self.assertFalse(fb.semantic_available)
+        self.assertGreater(fb.total_results, 0)
+        self.assertTrue(len(fb.warnings) > 0)
+
+    # 20. Extraction EPUB 3 page-list et EPUB 2 NCX pageList
+    def test_epub3_page_list_extraction(self) -> None:
+        epub3_path = self.tmp_dir / "with_pagelist.epub"
+        with zipfile.ZipFile(epub3_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("mimetype", "application/epub+zip")
+            zf.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+            )
+            zf.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                '<dc:identifier id="uid">urn:uuid:pl-1</dc:identifier>'
+                '<dc:title>Livre Paginé</dc:title><dc:language>fr</dc:language>'
+                '<dc:description>Description complète du livre paginé.</dc:description></metadata>'
+                '<manifest>'
+                '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+                '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
+                '</manifest><spine><itemref idref="c1"/></spine></package>',
+            )
+            zf.writestr(
+                "OEBPS/nav.xhtml",
+                '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                '<body><nav epub:type="toc"><ol><li><a href="c1.xhtml">Chapitre 1</a></li></ol></nav>'
+                '<nav epub:type="page-list"><ol>'
+                '<li><a href="c1.xhtml#p1">1</a></li><li><a href="c1.xhtml#p2">2</a></li>'
+                '</ol></nav></body></html>',
+            )
+            zf.writestr(
+                "OEBPS/c1.xhtml",
+                '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p id="p1">Texte</p></body></html>',
+            )
+
+        meta = extract_metadata(epub3_path)
+        self.assertEqual(meta.description, "Description complète du livre paginé.")
+        self.assertEqual(len(meta.page_list), 2)
+        self.assertEqual(meta.page_list[0].label, "1")
+        self.assertEqual(meta.page_list[1].href, "OEBPS/c1.xhtml#p2")
+        pl = EpubReaderService().extract_page_list(epub3_path)
+        self.assertEqual([p["label"] for p in pl], ["1", "2"])
+
+        # EPUB 2 NCX pageList
+        epub2_path = self.tmp_dir / "with_ncx_pagelist.epub"
+        with zipfile.ZipFile(epub2_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("mimetype", "application/epub+zip")
+            zf.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+            )
+            zf.writestr(
+                "content.opf",
+                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                '<dc:identifier id="uid">urn:uuid:pl-2</dc:identifier>'
+                '<dc:title>Livre NCX</dc:title><dc:language>fr</dc:language></metadata>'
+                '<manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+                '<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                '<spine toc="ncx"><itemref idref="c1"/></spine></package>',
+            )
+            zf.writestr(
+                "toc.ncx",
+                '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+                '<navMap><navPoint id="n1" playOrder="1"><navLabel><text>Ch 1</text></navLabel>'
+                '<content src="ch1.xhtml"/></navPoint></navMap>'
+                '<pageList><pageTarget id="pt1" type="normal" value="12"><navLabel><text>12</text></navLabel>'
+                '<content src="ch1.xhtml#pg12"/></pageTarget></pageList></ncx>',
+            )
+            zf.writestr("ch1.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Page 12</p></body></html>')
+
+        pl2 = EpubReaderService().extract_page_list(epub2_path)
+        self.assertEqual(len(pl2), 1)
+        self.assertEqual(pl2[0]["label"], "12")
+
+    # 21. Étagères de bibliothèque, statuts terminé/en cours et pagination SQL
+    def test_library_shelves_and_pagination(self) -> None:
+        LibraryIndexer(self.db).scan_and_index(self.lib_dir, volume_id="vol-sh")
+        books = self.db.list_books()
+        self.assertEqual(len(books), 4)
+        b0, b1, b2 = int(books[0]["id"]), int(books[1]["id"]), int(books[2]["id"])
+
+        self.db.record_reading_position(b0, None, 0.35, is_finished=False)
+        self.db.record_reading_position(b1, None, 1.0, is_finished=True)
+        self.db.add_favorite(b2, None, "Passage marquant")
+        self.db.set_book_finished(b2, True)
+
+        counts = self.db.get_library_shelf_counts()
+        self.assertEqual(counts["all"], 4)
+        self.assertEqual(counts["in_progress"], 1)
+        self.assertEqual(counts["finished"], 2)
+        self.assertEqual(counts["favorites"], 1)
+        self.assertEqual(counts["unread"], 1)
+        self.assertEqual(counts["recent_opened"], 3)
+
+        paged = self.db.list_books_paginated(shelf="finished", page=1, page_size=1)
+        self.assertEqual(paged["total"], 2)
+        self.assertEqual(len(paged["books"]), 1)
+
+        self.db.set_book_finished(b1, False)
+        self.assertEqual(self.db.get_library_shelf_counts()["finished"], 1)
+
+    # 22. Test de charge : 200 puis 1 000 livres synthétiques dans SQLite + FTS5
+    def test_scale_load_fts5_and_pagination(self) -> None:
+        import time
+
+        from epub_explorer.models import BookMetadata, ChapterData, ExtractedBook
+
+        for target_total in (200, 1000):
+            current = self.db.get_stats()["books_count"]
+            t0 = time.perf_counter()
+            for i in range(current, target_total):
+                meta = BookMetadata(
+                    title=f"Ouvrage Synthétique {i:04d}",
+                    authors=f"Auteur {i % 50:02d}",
+                    language="fr" if i % 4 else "en",
+                    description=f"Étude thématique numéro {i} sur la mémoire des paysages et les archives locales.",
+                )
+                chapters = [
+                    ChapterData(
+                        1,
+                        "Chapitre Principal",
+                        "c1.xhtml",
+                        f"Ce chapitre examine la résilience documentaire et la recherche plein texte #{i}. "
+                        + ("horizon marin solitude mémoire " if i % 7 == 0 else "archive catalogue classement "),
+                        16,
+                    )
+                ]
+                extracted = ExtractedBook(metadata=meta, chapters=chapters, word_count=16, chapter_count=1)
+                self.db.upsert_book_with_chapters(
+                    extracted,
+                    sha256=f"load_sha_{i:06d}",
+                    file_size=4096,
+                    file_path=f"/mnt/load/book_{i:04d}.epub",
+                    volume_id=f"vol-{i % 3}",
+                    file_mtime=float(i),
+                )
+            insert_ms = (time.perf_counter() - t0) * 1000.0
+
+            engine = SearchEngine(self.db)
+            t_search = time.perf_counter()
+            res = engine.search(SearchQuery(raw_query="solitude memoire", page=1, page_size=20))
+            search_ms = (time.perf_counter() - t_search) * 1000.0
+
+            t_page = time.perf_counter()
+            paged = self.db.list_books_paginated(page=5, page_size=25)
+            page_rows, total = paged["books"], paged["total"]
+            page_ms = (time.perf_counter() - t_page) * 1000.0
+
+            self.assertEqual(total, target_total)
+            self.assertEqual(len(page_rows), 25)
+            self.assertGreater(res.total_results, 0)
+            self.assertLess(search_ms, 500.0)
+            self.assertLess(page_ms, 250.0)
+            print(
+                f"[BENCHMARK {target_total} livres] insert_delta={insert_ms:.1f}ms "
+                f"fts5_search={search_ms:.2f}ms ({res.total_results} hits) "
+                f"paginate_p5={page_ms:.2f}ms"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

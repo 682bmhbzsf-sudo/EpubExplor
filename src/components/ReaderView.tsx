@@ -131,6 +131,7 @@ export function ReaderView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [favSaved, setFavSaved] = useState(false);
+  const [isFinished, setIsFinished] = useState(false);
 
   // État TTS Web Speech API (repris de LibreLector)
   const ttsEngineRef = useRef<WebSpeechEngine | null>(null);
@@ -353,6 +354,7 @@ export function ReaderView({
       const cid = data.active_chapter.id;
       const nextSentences = splitSentences(data.speech_text || data.active_chapter.extracted_text);
       const saved = data.reading_position;
+      setIsFinished(Boolean(saved?.is_finished));
       const isSameSavedChapter = saved && saved.chapter_id === cid;
       const restoredRatio = isSameSavedChapter
         ? Math.max(0, Math.min(1, Number(saved.reading_position ?? 0)))
@@ -444,6 +446,18 @@ export function ReaderView({
     setFavSaved(true);
     onFavoriteAdded();
     window.setTimeout(() => setFavSaved(false), 1800);
+  }
+
+  async function handleToggleFinished() {
+    if (!payload) return;
+    const next = !isFinished;
+    try {
+      await api.setBookFinished(payload.book.id, next);
+      setIsFinished(next);
+      onHistoryUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de mettre à jour le statut.');
+    }
   }
 
   if (books.length === 0) {
@@ -568,6 +582,44 @@ export function ReaderView({
               A+
             </button>
           </div>
+
+          {payload?.page_list && payload.page_list.length > 0 && (
+            <select
+              aria-label="Aller à la page EPUB"
+              defaultValue=""
+              onChange={(e) => {
+                const chapterId = Number(e.target.value);
+                if (chapterId > 0 && activeBookId !== null) {
+                  stopTts();
+                  void loadChapter(activeBookId, chapterId, searchInput);
+                }
+                e.target.value = '';
+              }}
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+            >
+              <option value="">Aller à la page…</option>
+              {payload.page_list
+                .filter((p) => p.chapter_id !== null)
+                .map((p, idx) => (
+                  <option key={`${p.href}-${idx}`} value={p.chapter_id ?? ''}>
+                    Page {p.label}
+                  </option>
+                ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleToggleFinished()}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+              isFinished
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Check className="h-3.5 w-3.5" />
+            {isFinished ? 'Terminé' : 'Marquer terminé'}
+          </button>
 
           <button
             type="button"

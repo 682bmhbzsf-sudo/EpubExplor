@@ -158,21 +158,60 @@ class SearchEngine:
         filters: List[str] = ["chapters_fts MATCH ?"]
         params: List[object] = [fts_expr]
 
+        def _esc(val: str) -> str:
+            return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
         if query.book_id is not None:
             filters.append("c.book_id = ?")
             params.append(int(query.book_id))
         if query.author_filter.strip():
-            filters.append("b.authors LIKE ?")
-            params.append(f"%{query.author_filter.strip()}%")
+            filters.append("b.authors LIKE ? ESCAPE '\\'")
+            params.append(f"%{_esc(query.author_filter.strip())}%")
         if query.title_filter.strip():
-            filters.append("b.title LIKE ?")
-            params.append(f"%{query.title_filter.strip()}%")
+            filters.append("(b.title LIKE ? ESCAPE '\\' OR b.description LIKE ? ESCAPE '\\')")
+            pat = f"%{_esc(query.title_filter.strip())}%"
+            params.extend([pat, pat])
         if query.language_filter.strip():
             filters.append("LOWER(b.language) = LOWER(?)")
             params.append(query.language_filter.strip())
+        if query.volume_filter.strip():
+            filters.append("EXISTS (SELECT 1 FROM locations lv WHERE lv.book_id = b.id AND lv.volume_id = ?)")
+            params.append(query.volume_filter.strip())
+
+        st = (query.status_filter or "").strip().lower()
+        if st == "indexed":
+            filters.append("b.status = 'indexed'")
+        elif st == "missing":
+            filters.append("b.status = 'missing'")
+        elif st == "in_progress":
+            filters.append(
+                "EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id AND rh.is_finished = 0 AND rh.reading_position > 0 AND rh.reading_position < 0.98)"
+            )
+        elif st == "finished":
+            filters.append(
+                "EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id AND (rh.is_finished = 1 OR rh.reading_position >= 0.98))"
+            )
+        elif st == "unread":
+            filters.append("NOT EXISTS (SELECT 1 FROM reading_history rh WHERE rh.book_id = b.id)")
+        elif st == "favorites":
+            filters.append("EXISTS (SELECT 1 FROM favorites fv WHERE fv.book_id = b.id)")
 
         where_sql = " AND ".join(filters)
+        sort_key = (query.sort_by or "relevance").strip().lower()
+        if sort_key == "title":
+            order_sql = "b.title COLLATE NOCASE ASC, score ASC, c.chapter_order ASC"
+        elif sort_key == "date":
+            order_sql = "b.last_indexed DESC, score ASC, c.chapter_order ASC"
+        else:
+            order_sql = "score ASC, b.title COLLATE NOCASE ASC, c.chapter_order ASC"
+
+        # Vérifier la présence de la colonne book_description (compatibilité schémas v1/v2)
         conn = self.db.connection
+        fts_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(chapters_fts);").fetchall()}
+        if "book_description" in fts_cols:
+            bm25_expr = "bm25(chapters_fts, 0.0, 0.0, 2.5, 1.8, 1.4, 1.8, 1.0)"
+        else:
+            bm25_expr = "bm25(chapters_fts, 0.0, 0.0, 2.0, 1.5, 1.8, 1.0)"
 
         try:
             count_row = conn.execute(
@@ -188,33 +227,87 @@ class SearchEngine:
             total_results = int(count_row["total_results"])
             total_books = int(count_row["total_books"])
 
-            rows = conn.execute(
-                f"""
-                SELECT
-                    c.id AS chapter_id,
-                    c.book_id,
-                    c.chapter_order,
-                    c.chapter_title,
-                    c.source_href,
-                    c.extracted_text,
-                    b.title,
-                    b.authors,
-                    b.language,
-                    b.status AS book_status,
-                    bm25(chapters_fts, 0.0, 0.0, 2.0, 1.5, 1.8, 1.0) AS score,
-                    (SELECT file_path FROM locations l WHERE l.book_id = b.id
-                     ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS file_path,
-                    (SELECT volume_id FROM locations l WHERE l.book_id = b.id
-                     ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS volume_id
-                FROM chapters_fts
-                JOIN chapters c ON c.id = chapters_fts.chapter_id
-                JOIN books b ON b.id = c.book_id
-                WHERE {where_sql}
-                ORDER BY score ASC, b.title COLLATE NOCASE ASC, c.chapter_order ASC
-                LIMIT ? OFFSET ?;
-                """,
-                params + [page_size, offset],
-            ).fetchall()
+            if query.group_by_book:
+                rows = conn.execute(
+                    f"""
+                    WITH matched AS (
+                        SELECT
+                            c.id AS chapter_id,
+                            c.book_id,
+                            c.chapter_order,
+                            c.chapter_title,
+                            c.source_href,
+                            c.extracted_text,
+                            b.title,
+                            b.authors,
+                            b.language,
+                            b.description,
+                            b.status AS book_status,
+                            b.last_indexed,
+                            {bm25_expr} AS score
+                        FROM chapters_fts
+                        JOIN chapters c ON c.id = chapters_fts.chapter_id
+                        JOIN books b ON b.id = c.book_id
+                        WHERE {where_sql}
+                    ),
+                    ranked AS (
+                        SELECT
+                            m.*,
+                            COUNT(*) OVER (PARTITION BY m.book_id) AS chapters_matched_in_book,
+                            ROW_NUMBER() OVER (PARTITION BY m.book_id ORDER BY m.score ASC, m.chapter_order ASC) AS rn
+                        FROM matched m
+                    )
+                    SELECT r.*,
+                           (SELECT file_path FROM locations l WHERE l.book_id = r.book_id
+                            ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS file_path,
+                           (SELECT volume_id FROM locations l WHERE l.book_id = r.book_id
+                            ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS volume_id
+                    FROM ranked r
+                    WHERE r.rn = 1
+                    ORDER BY {'r.title COLLATE NOCASE ASC, r.score ASC' if sort_key == 'title' else ('r.last_indexed DESC, r.score ASC' if sort_key == 'date' else 'r.score ASC, r.title COLLATE NOCASE ASC')}
+                    LIMIT ? OFFSET ?;
+                    """,
+                    params + [page_size, offset],
+                ).fetchall()
+                total_display = total_books
+            else:
+                order_cte = order_sql.replace("b.title", "m.title").replace("b.last_indexed", "m.last_indexed").replace("c.chapter_order", "m.chapter_order")
+                rows = conn.execute(
+                    f"""
+                    WITH matched AS (
+                        SELECT
+                            c.id AS chapter_id,
+                            c.book_id,
+                            c.chapter_order,
+                            c.chapter_title,
+                            c.source_href,
+                            c.extracted_text,
+                            b.title,
+                            b.authors,
+                            b.language,
+                            b.description,
+                            b.status AS book_status,
+                            b.last_indexed,
+                            {bm25_expr} AS score
+                        FROM chapters_fts
+                        JOIN chapters c ON c.id = chapters_fts.chapter_id
+                        JOIN books b ON b.id = c.book_id
+                        WHERE {where_sql}
+                    )
+                    SELECT
+                        m.*,
+                        COUNT(*) OVER (PARTITION BY m.book_id) AS chapters_matched_in_book,
+                        (SELECT file_path FROM locations l WHERE l.book_id = m.book_id
+                         ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS file_path,
+                        (SELECT volume_id FROM locations l WHERE l.book_id = m.book_id
+                         ORDER BY l.status = 'available' DESC, l.last_seen DESC LIMIT 1) AS volume_id
+                    FROM matched m
+                    ORDER BY {order_cte}
+                    LIMIT ? OFFSET ?;
+                    """,
+                    params + [page_size, offset],
+                ).fetchall()
+                total_display = total_results
         except Exception as exc:
             elapsed = (time.perf_counter() - start_time) * 1000.0
             return SearchResponse(
@@ -226,6 +319,7 @@ class SearchEngine:
                 fts_expression=fts_expr,
                 elapsed_ms=round(elapsed, 2),
                 warnings=[f"Erreur de requête FTS5 : {exc}"],
+                search_engine="fts5",
             )
 
         hits: List[SearchHit] = []
@@ -235,6 +329,7 @@ class SearchEngine:
                 highlight_terms,
                 max_length=260,
             )
+            score_val = float(row["score"] or 0.0)
             hits.append(
                 SearchHit(
                     book_id=int(row["book_id"]),
@@ -248,23 +343,33 @@ class SearchEngine:
                     snippet_html=snippet_html,
                     plain_excerpt=plain_excerpt,
                     occurrence_count=occ_count,
-                    rank=float(row["score"] or 0.0),
+                    rank=score_val,
                     file_path=str(row["file_path"] or ""),
                     volume_id=str(row["volume_id"] or ""),
                     book_status=str(row["book_status"] or "indexed"),
+                    description=str(row["description"] or "") if "description" in row.keys() else "",
+                    origin="fts5",
+                    fts_score=round(-score_val, 4),
+                    chapters_matched_in_book=int(row["chapters_matched_in_book"] or 1)
+                    if "chapters_matched_in_book" in row.keys()
+                    else 1,
                 )
             )
+
+        if sort_key == "occurrences":
+            hits.sort(key=lambda h: (-h.occurrence_count, h.rank, h.title.lower()))
 
         elapsed = (time.perf_counter() - start_time) * 1000.0
         return SearchResponse(
             hits=hits,
-            total_results=total_results,
+            total_results=total_display,
             total_books=total_books,
             page=page,
             page_size=page_size,
             fts_expression=fts_expr,
             elapsed_ms=round(elapsed, 2),
             warnings=[],
+            search_engine="fts5",
         )
 
     def search_in_book(self, book_id: int, raw_query: str, mode: str = "all") -> SearchResponse:

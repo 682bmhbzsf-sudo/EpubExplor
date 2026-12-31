@@ -8,6 +8,46 @@ export type NavSection =
   | 'settings';
 
 export type SearchMode = 'all' | 'exact' | 'any' | 'boolean';
+export type SearchEngineMode = 'fts5' | 'semantic' | 'hybrid';
+export type LibraryShelf =
+  | 'all'
+  | 'recent_opened'
+  | 'in_progress'
+  | 'finished'
+  | 'favorites'
+  | 'unread'
+  | 'recently_added';
+
+export interface ShelfCounts {
+  all: number;
+  recent_opened: number;
+  in_progress: number;
+  finished: number;
+  favorites: number;
+  unread: number;
+  recently_added: number;
+}
+
+export interface SemanticStatus {
+  available: boolean;
+  has_sentence_transformers?: boolean;
+  has_numpy?: boolean;
+  model_name?: string;
+  local_only_default?: boolean;
+  description: string;
+  index_stats?: {
+    total_chapters: number;
+    indexed_chapters: number;
+    pending_chapters: number;
+    models: string[];
+  };
+  recommended_models?: Array<{
+    id: string;
+    dimension: number;
+    size_approx: string;
+    note: string;
+  }>;
+}
 
 export interface AppStats {
   books_count: number;
@@ -23,11 +63,9 @@ export interface AppStats {
 
 export interface StatsResponse {
   stats: AppStats;
-  semantic: {
-    available: boolean;
-    description: string;
-  };
+  semantic: SemanticStatus;
   languages: string[];
+  shelves?: ShelfCounts;
   sampleLibraryDir: string;
   uploadsDir: string;
 }
@@ -51,6 +89,13 @@ export interface ChapterSummary {
   word_count: number;
 }
 
+export interface PageListEntry {
+  label: string;
+  href: string;
+  chapter_id: number | null;
+  chapter_order: number | null;
+}
+
 export interface BookRecord {
   id: number;
   title: string;
@@ -59,6 +104,7 @@ export interface BookRecord {
   language: string;
   publication_date: string;
   isbn: string;
+  description?: string;
   file_size: number;
   sha256: string;
   word_count: number;
@@ -66,15 +112,24 @@ export interface BookRecord {
   last_indexed: string;
   status: string;
   primary_path?: string;
+  primary_volume_id?: string;
   location_status?: string;
   location_count?: number;
+  favorite_count?: number;
+  is_finished?: number;
+  last_opened?: string | null;
+  last_chapter_id?: number | null;
   locations?: BookLocation[];
   chapters?: ChapterSummary[];
-  reading_position?: {
-    chapter_id: number | null;
-    reading_position: number;
-    last_opened: string;
-  } | null;
+  reading_position?:
+    | number
+    | {
+        chapter_id: number | null;
+        reading_position: number;
+        last_opened: string;
+        is_finished?: number;
+      }
+    | null;
 }
 
 export interface SearchHit {
@@ -93,6 +148,12 @@ export interface SearchHit {
   file_path: string;
   volume_id: string;
   book_status: string;
+  description?: string;
+  origin?: 'fts5' | 'semantic' | 'hybrid';
+  fts_score?: number | null;
+  semantic_score?: number | null;
+  hybrid_score?: number | null;
+  chapters_matched_in_book?: number;
 }
 
 export interface SearchResponse {
@@ -104,6 +165,9 @@ export interface SearchResponse {
   fts_expression: string;
   elapsed_ms: number;
   warnings: string[];
+  search_engine?: SearchEngineMode;
+  semantic_available?: boolean;
+  semantic_model?: string;
 }
 
 export interface VolumeInfo {
@@ -127,6 +191,18 @@ export interface ScanHistoryEntry {
   indexed_count: number;
   error_count: number;
   status: string;
+}
+
+export interface ResumableScanEntry {
+  id: number;
+  volume_path: string;
+  started_at: string;
+  status: string;
+  discovered_count: number;
+  indexed_count: number;
+  pending_count: number;
+  done_count: number;
+  queue_error_count: number;
 }
 
 export interface ScanErrorEntry {
@@ -156,6 +232,7 @@ export interface ReadingHistoryEntry {
   chapter_id: number | null;
   reading_position: number;
   last_opened: string;
+  is_finished?: number;
   book_title: string;
   book_authors: string;
   chapter_count: number;
@@ -169,10 +246,12 @@ export interface ReaderPayload {
     title: string;
     authors: string;
     language: string;
+    description?: string;
     chapter_count: number;
     word_count: number;
   };
   chapters: ChapterSummary[];
+  page_list?: PageListEntry[];
   active_chapter: ChapterSummary & {extracted_text: string};
   rendered_body_html: string | null;
   rendered_body_attrs?: string;
@@ -187,6 +266,7 @@ export interface ReaderPayload {
     chapter_id: number | null;
     reading_position: number;
     last_opened: string;
+    is_finished?: number;
   } | null;
   source_available: boolean;
 }

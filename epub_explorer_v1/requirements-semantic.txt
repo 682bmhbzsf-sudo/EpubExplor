@@ -1,0 +1,12 @@
+# Dépendances OPTIONNELLES pour la recherche sémantique locale (EPUB Explorer)
+#
+# Installation recommandée sur Debian 13 dans le venv utilisateur :
+#   .venv/bin/pip install -r requirements-semantic.txt
+#
+# Note matérielle :
+# - Ces paquets sont volumineux (PyTorch CPU ~200–400 Mio + modèle ~470 Mio).
+# - Ils ne sont JAMAIS requis pour la recherche FTS5 classique ni installés automatiquement.
+# - EPUB Explorer charge les modèles avec local_files_only=True (aucun téléchargement automatique).
+
+sentence-transformers>=2.7.0
+numpy>=1.26.0

@@ -8,6 +8,7 @@ from typing import Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -18,9 +19,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import AppConfig
 from ..database import DatabaseManager
 from ..models import SearchHit, SearchQuery
 from ..search_engine import SearchEngine
+from ..semantic_search import HybridSearchEngine, create_default_semantic_backend
 
 
 class SearchView(QWidget):
@@ -31,6 +34,17 @@ class SearchView(QWidget):
         super().__init__(parent)
         self.db = db
         self.engine = SearchEngine(db)
+        cfg = AppConfig()
+        self.semantic_backend = create_default_semantic_backend(
+            db,
+            model_name=cfg.semantic_model_name,
+            local_only=cfg.semantic_local_only,
+        )
+        self.hybrid_engine = HybridSearchEngine(
+            db,
+            fts_engine=self.engine,
+            semantic_backend=self.semantic_backend,
+        )
         self._current_page = 1
         self._page_size = 20
         self._total_results = 0
@@ -59,6 +73,12 @@ class SearchView(QWidget):
         self.mode_combo.addItem("Booléen (AND/OR/NOT)", "boolean")
         bar.addWidget(self.mode_combo)
 
+        self.engine_combo = QComboBox()
+        self.engine_combo.addItem("Mots-clés (FTS5)", "fts5")
+        self.engine_combo.addItem("Hybride (RRF)", "hybrid")
+        self.engine_combo.addItem("Sémantique local", "semantic")
+        bar.addWidget(self.engine_combo)
+
         self.search_btn = QPushButton("Rechercher")
         self.search_btn.setObjectName("PrimaryButton")
         self.search_btn.clicked.connect(lambda: self.run_search(page=1))
@@ -77,6 +97,25 @@ class SearchView(QWidget):
         self.book_combo = QComboBox()
         self.book_combo.addItem("Toute la bibliothèque", None)
         filters.addWidget(self.book_combo)
+
+        self.status_combo = QComboBox()
+        self.status_combo.addItem("Tous statuts", "")
+        self.status_combo.addItem("En cours", "in_progress")
+        self.status_combo.addItem("Terminés", "finished")
+        self.status_combo.addItem("Favoris", "favorites")
+        self.status_combo.addItem("Non lus", "unread")
+        self.status_combo.addItem("Absents", "missing")
+        filters.addWidget(self.status_combo)
+
+        self.sort_combo = QComboBox()
+        self.sort_combo.addItem("Tri : Pertinence", "relevance")
+        self.sort_combo.addItem("Tri : Titre", "title")
+        self.sort_combo.addItem("Tri : Date", "date")
+        self.sort_combo.addItem("Tri : Occurrences (page)", "occurrences")
+        filters.addWidget(self.sort_combo)
+
+        self.group_checkbox = QCheckBox("Regrouper par livre")
+        filters.addWidget(self.group_checkbox)
         layout.addLayout(filters)
 
         self.summary_label = QLabel("Saisissez une requête pour rechercher dans tous vos chapitres indexés.")
@@ -131,20 +170,29 @@ class SearchView(QWidget):
             self.results_layout.addStretch(1)
             return
 
-        response = self.engine.search(
-            SearchQuery(
-                raw_query=raw,
-                mode=str(self.mode_combo.currentData()),
-                book_id=self.book_combo.currentData(),
-                author_filter=self.author_input.text(),
-                title_filter=self.title_input.text(),
-                page=page,
-                page_size=self._page_size,
-            )
+        selected_engine = str(self.engine_combo.currentData() or "fts5")
+        search_query = SearchQuery(
+            raw_query=raw,
+            mode=str(self.mode_combo.currentData()),
+            book_id=self.book_combo.currentData(),
+            author_filter=self.author_input.text(),
+            title_filter=self.title_input.text(),
+            status_filter=str(self.status_combo.currentData() or ""),
+            sort_by=str(self.sort_combo.currentData() or "relevance"),
+            group_by_book=self.group_checkbox.isChecked(),
+            page=page,
+            page_size=self._page_size,
         )
+        if selected_engine == "hybrid":
+            response = self.hybrid_engine.search_hybrid(search_query)
+        elif selected_engine == "semantic":
+            response = self.hybrid_engine.search_semantic_only(search_query)
+        else:
+            response = self.engine.search(search_query)
+
         self._total_results = response.total_results
         self.summary_label.setText(
-            f"{response.total_results} résultat(s) dans {response.total_books} livre(s) — {response.elapsed_ms:.1f} ms"
+            f"{response.total_results} résultat(s) dans {response.total_books} livre(s) — {response.elapsed_ms:.1f} ms — moteur : {response.search_engine}"
         )
         total_pages = max(1, (response.total_results + self._page_size - 1) // self._page_size)
         self.page_info_label.setText(f"Page {response.page} / {total_pages}")
@@ -177,8 +225,11 @@ class SearchView(QWidget):
         title.setTextFormat(Qt.TextFormat.RichText)
         box.addWidget(title)
 
+        origin_map = {"hybrid": "Hybride", "semantic": "Sémantique", "fts5": "FTS5"}
+        origin_text = origin_map.get(hit.origin, "FTS5")
+        chap_extra = f"  ·  {hit.chapters_matched_in_book} chap. correspondants" if hit.chapters_matched_in_book > 1 else ""
         meta = QLabel(
-            f"Chapitre {hit.chapter_order} : {hit.chapter_title}  ·  {hit.occurrence_count} occurrence(s)  ·  {hit.file_path}"
+            f"{origin_text}  ·  Chapitre {hit.chapter_order} : {hit.chapter_title}  ·  {hit.occurrence_count} occurrence(s){chap_extra}  ·  {hit.file_path}"
         )
         meta.setStyleSheet("color: #5E6570; font-size: 12px;")
         meta.setWordWrap(True)
