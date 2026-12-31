@@ -24,8 +24,15 @@ mkdir -p "${PKG_DIR}/usr/share/doc/epub-explorer"
 cp -r "${PROJECT_DIR}/epub_explorer" "${PKG_DIR}/usr/lib/epub-explorer/"
 cp -r "${PROJECT_DIR}/tests" "${PKG_DIR}/usr/lib/epub-explorer/"
 cp "${PROJECT_DIR}/requirements.txt" "${PKG_DIR}/usr/lib/epub-explorer/"
+if [ -f "${PROJECT_DIR}/requirements-semantic.txt" ]; then
+  cp "${PROJECT_DIR}/requirements-semantic.txt" "${PKG_DIR}/usr/lib/epub-explorer/"
+fi
 cp "${PROJECT_DIR}/backup.sh" "${PKG_DIR}/usr/lib/epub-explorer/"
 cp "${PROJECT_DIR}/sample_epubs_generator.py" "${PKG_DIR}/usr/lib/epub-explorer/"
+if [ -f "${PROJECT_DIR}/benchmark_load.py" ]; then
+  cp "${PROJECT_DIR}/benchmark_load.py" "${PKG_DIR}/usr/lib/epub-explorer/"
+  chmod 0755 "${PKG_DIR}/usr/lib/epub-explorer/benchmark_load.py"
+fi
 find "${PKG_DIR}/usr/lib/epub-explorer" -type d -name "__pycache__" -exec rm -rf {} +
 find "${PKG_DIR}/usr/lib/epub-explorer" -type f -name "*.pyc" -delete
 chmod 0755 "${PKG_DIR}/usr/lib/epub-explorer/backup.sh"
@@ -121,6 +128,9 @@ cp "${PROJECT_DIR}/README.md" "${PKG_DIR}/usr/share/doc/epub-explorer/README.md"
 cp "${PROJECT_DIR}/CHANGELOG.md" "${PKG_DIR}/usr/share/doc/epub-explorer/CHANGELOG.md"
 cp "${PROJECT_DIR}/CONTEXT.md" "${PKG_DIR}/usr/share/doc/epub-explorer/CONTEXT.md"
 cp "${PROJECT_DIR}/RELEASE_NOTES.md" "${PKG_DIR}/usr/share/doc/epub-explorer/RELEASE_NOTES.md"
+if [ -d "${PROJECT_DIR}/docs" ]; then
+  cp -r "${PROJECT_DIR}/docs" "${PKG_DIR}/usr/share/doc/epub-explorer/"
+fi
 if [ -d "${PROJECT_DIR}/assets" ]; then
   cp -r "${PROJECT_DIR}/assets" "${PKG_DIR}/usr/share/doc/epub-explorer/"
 fi

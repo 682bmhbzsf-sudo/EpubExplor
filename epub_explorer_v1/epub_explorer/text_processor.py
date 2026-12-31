@@ -252,6 +252,95 @@ def count_words(text: str) -> int:
     return len(_WORD_RE.findall(text))
 
 
+def _compute_match_spans(text: str, terms: List[str]) -> List[Tuple[int, int]]:
+    clean_terms = [t.strip() for t in terms if t and t.strip()]
+    if not text or not clean_terms:
+        return []
+
+    norm_chars: List[str] = []
+    orig_indices: List[int] = []
+    for idx, ch in enumerate(text):
+        folded = strip_accents(ch).casefold()
+        for fch in folded:
+            norm_chars.append(fch)
+            orig_indices.append(idx)
+    norm_text = "".join(norm_chars)
+
+    spans: List[Tuple[int, int]] = []
+    for term in sorted(set(clean_terms), key=len, reverse=True):
+        norm_term = normalize_for_match(term)
+        if not norm_term:
+            continue
+        start = 0
+        while True:
+            pos = norm_text.find(norm_term, start)
+            if pos == -1:
+                break
+            end_norm = pos + len(norm_term) - 1
+            orig_start = orig_indices[pos]
+            orig_end = orig_indices[end_norm] + 1
+            spans.append((orig_start, orig_end))
+            start = pos + len(norm_term)
+
+    if not spans:
+        return []
+
+    spans.sort()
+    merged: List[Tuple[int, int]] = []
+    for s, e in spans:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def _render_snippet_window(
+    text: str,
+    merged: List[Tuple[int, int]],
+    target_idx: int,
+    max_length: int = 260,
+) -> Tuple[str, str]:
+    target_s, target_e = merged[target_idx]
+    pad = max(40, (max_length - (target_e - target_s)) // 2)
+    win_start = max(0, target_s - pad)
+    win_end = min(len(text), target_e + pad)
+
+    if win_start > 0:
+        space = text.find(" ", win_start)
+        if 0 < space < target_s:
+            win_start = space + 1
+    if win_end < len(text):
+        space = text.rfind(" ", target_e, win_end)
+        if space > target_e:
+            win_end = space
+
+    prefix = "…" if win_start > 0 else ""
+    suffix = "…" if win_end < len(text) else ""
+    plain_excerpt = (prefix + text[win_start:win_end].strip() + suffix).replace("\n", " ")
+
+    pieces: List[str] = [prefix]
+    cursor = win_start
+    for i, (s, e) in enumerate(merged):
+        if e <= win_start:
+            continue
+        if s >= win_end:
+            break
+        cs = max(s, win_start)
+        ce = min(e, win_end)
+        if cs > cursor:
+            pieces.append(html.escape(text[cursor:cs].replace("\n", " ")))
+        if i == target_idx:
+            pieces.append(f'<mark class="occ-active">{html.escape(text[cs:ce].replace(chr(10), " "))}</mark>')
+        else:
+            pieces.append(f"<mark>{html.escape(text[cs:ce].replace(chr(10), ' '))}</mark>")
+        cursor = ce
+    if cursor < win_end:
+        pieces.append(html.escape(text[cursor:win_end].replace("\n", " ")))
+    pieces.append(suffix)
+    return "".join(pieces), plain_excerpt
+
+
 def build_highlighted_snippet(
     text: str,
     terms: List[str],
@@ -271,89 +360,52 @@ def build_highlighted_snippet(
             excerpt += "…"
         return html.escape(excerpt), excerpt, 0
 
-    # Construire une table d'index entre texte normalisé (sans accents) et texte original
-    norm_chars: List[str] = []
-    orig_indices: List[int] = []
-    for idx, ch in enumerate(text):
-        folded = strip_accents(ch).casefold()
-        for fch in folded:
-            norm_chars.append(fch)
-            orig_indices.append(idx)
-    norm_text = "".join(norm_chars)
-
-    # Chercher toutes les correspondances
-    spans: List[Tuple[int, int]] = []
-    for term in sorted(set(clean_terms), key=len, reverse=True):
-        norm_term = normalize_for_match(term)
-        if not norm_term:
-            continue
-        start = 0
-        while True:
-            pos = norm_text.find(norm_term, start)
-            if pos == -1:
-                break
-            end_norm = pos + len(norm_term) - 1
-            orig_start = orig_indices[pos]
-            orig_end = orig_indices[end_norm] + 1
-            spans.append((orig_start, orig_end))
-            start = pos + len(norm_term)
-
-    if not spans:
+    merged = _compute_match_spans(text, clean_terms)
+    if not merged:
         excerpt = text[:max_length].strip()
         if len(text) > max_length:
             excerpt += "…"
         return html.escape(excerpt), excerpt, 0
 
-    # Fusionner les intervalles qui se chevauchent
-    spans.sort()
-    merged: List[Tuple[int, int]] = []
-    for s, e in spans:
-        if merged and s <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
-        else:
-            merged.append((s, e))
+    snippet_html, plain_excerpt = _render_snippet_window(text, merged, 0, max_length=max_length)
+    # Conserver <mark> simple dans build_highlighted_snippet pour compatibilité avec les appelants existants
+    snippet_html = snippet_html.replace('<mark class="occ-active">', "<mark>")
+    return snippet_html, plain_excerpt, len(merged)
 
-    occurrence_count = len(merged)
 
-    # Fenêtre autour de la première occurrence
-    first_s, first_e = merged[0]
-    pad = max(40, (max_length - (first_e - first_s)) // 2)
-    win_start = max(0, first_s - pad)
-    win_end = min(len(text), first_e + pad)
-
-    # Ajuster aux limites de mots
-    if win_start > 0:
-        space = text.find(" ", win_start)
-        if 0 < space < first_s:
-            win_start = space + 1
-    if win_end < len(text):
-        space = text.rfind(" ", first_e, win_end)
-        if space > first_e:
-            win_end = space
-
-    prefix = "…" if win_start > 0 else ""
-    suffix = "…" if win_end < len(text) else ""
-    plain_excerpt = (prefix + text[win_start:win_end].strip() + suffix).replace("\n", " ")
-
-    # Construire le HTML échappé avec balises <mark> sûres
-    pieces: List[str] = [prefix]
-    cursor = win_start
-    for s, e in merged:
-        if e <= win_start:
-            continue
-        if s >= win_end:
-            break
-        cs = max(s, win_start)
-        ce = min(e, win_end)
-        if cs > cursor:
-            pieces.append(html.escape(text[cursor:cs].replace("\n", " ")))
-        pieces.append(f"<mark>{html.escape(text[cs:ce].replace(chr(10), ' '))}</mark>")
-        cursor = ce
-    if cursor < win_end:
-        pieces.append(html.escape(text[cursor:win_end].replace("\n", " ")))
-    pieces.append(suffix)
-
-    return "".join(pieces), plain_excerpt, occurrence_count
+def find_chapter_occurrences(
+    text: str,
+    terms: List[str],
+    max_length: int = 260,
+    max_occurrences: int = 200,
+) -> List[dict[str, object]]:
+    """
+    Retourne toutes les occurrences (jusqu'à max_occurrences) d'un ou plusieurs termes
+    dans un chapitre avec leur fenêtre de contexte surlignée et la position (i / N).
+    """
+    if not text:
+        return []
+    merged = _compute_match_spans(text, terms)
+    if not merged:
+        return []
+    total = len(merged)
+    capped = min(total, max(1, int(max_occurrences)))
+    items: List[dict[str, object]] = []
+    for idx in range(capped):
+        snippet_html, plain_excerpt = _render_snippet_window(text, merged, idx, max_length=max_length)
+        s, e = merged[idx]
+        items.append(
+            {
+                "index": idx + 1,
+                "total": total,
+                "start": s,
+                "end": e,
+                "matched_text": text[s:e],
+                "snippet_html": snippet_html,
+                "plain_excerpt": plain_excerpt,
+            }
+        )
+    return items
 
 
 def expand_self_closing_html_tags(html_content: str) -> str:

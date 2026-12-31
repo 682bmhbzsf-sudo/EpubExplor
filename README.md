@@ -10,7 +10,7 @@
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#architecture)
-[![Tests](https://img.shields.io/badge/unittest-22%2F22%20OK-2E7D32?style=flat-square)](#tests-automatisés)
+[![Tests](https://img.shields.io/badge/unittest-28%2F28%20OK-2E7D32?style=flat-square)](#tests-automatisés)
 [![Local](https://img.shields.io/badge/100%25-Local%20%26%20Hors%20ligne-334155?style=flat-square)](#sécurité-et-confidentialité)
 
 [Installation](#installation) •
@@ -148,7 +148,7 @@ epub-explorer-cli --db ~/.local/share/epub-explorer/library.db search --query "b
 - **Favoris & Historique** : passages sauvegardés avec saut direct au chapitre source, reprise de lecture persistée.
 - **Maintenance** : contrôle `PRAGMA integrity_check`, reconstruction complète de l’index FTS5, sauvegarde cohérente atomique (avec sauvegarde automatique vérifiée avant toute migration de schéma) et restauration vérifiée (`epub-explorer-cli restore`).
 - **Recherche sémantique locale & hybride (optionnelle)** : stockage vectoriel `float32` normalisé L2 dans SQLite (`chapter_embeddings`, schéma v3), intégration `sentence-transformers` strictement hors ligne (`local_files_only=True`, aucun téléchargement automatique), fusion hybride RRF (BM25 + cosinus) annotant l’origine (`FTS5`, `Sémantique`, `Hybride`), indexation par lots et reconstruction complète. Voir [epub_explorer_v1/docs/SEMANTIC_SEARCH.md](epub_explorer_v1/docs/SEMANTIC_SEARCH.md).
-- **Grandes bibliothèques, étagères & EPUB 3** : file d’attente persistante `scan_queue` avec indexation par lots et reprise après interruption, recherche FTS5 étendue aux descriptions (`dc:description`), filtres combinables (volume, statut, auteur, titre, langue), tri, regroupement par livre, pagination SQL côté base, étagères (`Tous`, `Récents`, `En cours`, `Terminés`, `Favoris`, `Non lus`, `Ajoutés récemment`), marquage terminé/en cours et navigation `page-list` EPUB 3 / NCX.
+- **Grandes bibliothèques, étagères & EPUB 3** : file d’attente persistante `scan_queue` avec indexation par lots et reprise après interruption (y compris récupération des entrées `processing`), recherche FTS5 étendue aux descriptions (`dc:description`), filtres combinables (volume, dossier, doublons, statut, auteur, titre, langue), tri, regroupement par livre, navigation entre occurrences dans un chapitre (`← i / N →` sans re-recherche FTS5), pagination SQL côté base, étagères (`Tous`, `Récents`, `En cours`, `Terminés`, `Favoris`, `Non lus`, `Ajoutés récemment`), marquage terminé/en cours et navigation `page-list` EPUB 3 / NCX.
 
 ---
 
@@ -168,7 +168,7 @@ cd epub_explorer_v1
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-Couverture actuelle : **22 suites / 22 OK** (incluant concurrence d’initialisation v3, file persistante `scan_queue` et reprise après interruption, migration v2→v3, recherche `dc:description` / filtres / tri / groupement par livre, index vectoriel local / hybride RRF / repli honnête sans modèle, `page-list` EPUB 3 & NCX, étagères + pagination SQL, et test de charge à **200** et **1 000 livres**).
+Couverture actuelle : **28 suites / 28 OK** (incluant blocage des systèmes de fichiers virtuels, 8 requêtes FTS5 d’acceptation, navigation d’occurrences par chapitre, filtres volume/dossier/doublons, récupération des entrées `processing` dans `scan_queue`, restauration intégrale de sauvegarde, recherche sémantique/hybride RRF avec embedder de test et repli honnête sans modèle, `page-list` EPUB 3 & NCX, étagères + pagination SQL). Un script dédié `benchmark_load.py` mesure la montée en charge jusqu’à **50 000 livres**.
 
 ---
 

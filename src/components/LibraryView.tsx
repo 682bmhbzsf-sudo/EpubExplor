@@ -6,6 +6,8 @@ import type {BookRecord, LibraryShelf, ShelfCounts} from '../types';
 interface LibraryViewProps {
   books: BookRecord[];
   languages: string[];
+  volumes?: string[];
+  folders?: string[];
   shelves?: ShelfCounts;
   onRefresh: () => void;
   onOpenBook: (bookId: number) => void;
@@ -30,7 +32,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} Mio`;
 }
 
-export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: LibraryViewProps) {
+export function LibraryView({
+  books,
+  languages,
+  volumes = [],
+  folders = [],
+  shelves,
+  onRefresh,
+  onOpenBook,
+}: LibraryViewProps) {
   const [shelf, setShelf] = useState<LibraryShelf>('all');
   const [page, setPage] = useState(1);
   const [pagedBooks, setPagedBooks] = useState<BookRecord[]>(books);
@@ -39,6 +49,9 @@ export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: 
   const [titleFilter, setTitleFilter] = useState('');
   const [authorFilter, setAuthorFilter] = useState('');
   const [languageFilter, setLanguageFilter] = useState('');
+  const [volumeFilter, setVolumeFilter] = useState('');
+  const [folderFilter, setFolderFilter] = useState('');
+  const [duplicatesOnly, setDuplicatesOnly] = useState(false);
   const [sortBy, setSortBy] = useState<'title' | 'authors' | 'word_count' | 'last_indexed'>('title');
   const [selectedBook, setSelectedBook] = useState<BookRecord | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -55,6 +68,9 @@ export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: 
           title: titleFilter.trim() || undefined,
           author: authorFilter.trim() || undefined,
           language: languageFilter || undefined,
+          volume: volumeFilter || undefined,
+          folder: folderFilter || undefined,
+          duplicatesOnly: duplicatesOnly || undefined,
           shelf: targetShelf,
           sort: sortBy,
           dir: sortBy === 'word_count' || sortBy === 'last_indexed' ? 'desc' : 'asc',
@@ -69,7 +85,7 @@ export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: 
         setLoadingList(false);
       }
     },
-    [authorFilter, languageFilter, page, shelf, sortBy, titleFilter],
+    [authorFilter, duplicatesOnly, folderFilter, languageFilter, page, shelf, sortBy, titleFilter, volumeFilter],
   );
 
   useEffect(() => {
@@ -78,7 +94,7 @@ export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: 
 
   useEffect(() => {
     setPage(1);
-  }, [shelf, titleFilter, authorFilter, languageFilter, sortBy]);
+  }, [shelf, titleFilter, authorFilter, languageFilter, volumeFilter, folderFilter, duplicatesOnly, sortBy]);
 
   const filtered = pagedBooks;
   const totalPages = Math.max(1, Math.ceil(totalBooks / PAGE_SIZE));
@@ -265,6 +281,46 @@ export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: 
         </select>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3">
+        <select
+          aria-label="Filtrer par disque ou volume"
+          value={volumeFilter}
+          onChange={(e) => setVolumeFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+        >
+          <option value="">Tous les disques / volumes</option>
+          {volumes.map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filtrer par dossier"
+          value={folderFilter}
+          onChange={(e) => setFolderFilter(e.target.value)}
+          className="min-w-[220px] max-w-full flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+        >
+          <option value="">Tous les dossiers</option>
+          {folders.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 whitespace-nowrap">
+          <input
+            type="checkbox"
+            checked={duplicatesOnly}
+            onChange={(e) => setDuplicatesOnly(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F4E5F] focus:ring-[#1F4E5F]"
+          />
+          Doublons uniquement
+        </label>
+      </div>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white lg:col-span-2">
           <table className="w-full text-left text-sm">
@@ -290,6 +346,11 @@ export function LibraryView({books, languages, shelves, onRefresh, onOpenBook}: 
                     {book.title}
                     {book.is_finished ? (
                       <span className="ml-2 text-[11px] font-normal text-emerald-700">Terminé</span>
+                    ) : null}
+                    {typeof book.location_count === 'number' && book.location_count > 1 ? (
+                      <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-900">
+                        Doublon ×{book.location_count}
+                      </span>
                     ) : null}
                   </td>
                   <td className="px-4 py-3 text-slate-600">{book.authors || '—'}</td>

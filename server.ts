@@ -164,16 +164,18 @@ async function startServer() {
   // Stats et état général
   app.get('/api/stats', async (_req: Request, res: Response) => {
     try {
-      const [stats, semantic, languages, shelves] = await Promise.all([
+      const [stats, semantic, facets, shelves] = await Promise.all([
         runCli(['stats']),
         runCli(['semantic-status']),
-        runCli(['languages']),
+        runCli(['library-facets']),
         runCli(['shelf-counts']),
       ]);
       res.json({
         stats,
         semantic,
-        languages: languages.languages ?? [],
+        languages: facets.languages ?? [],
+        indexedVolumes: facets.volumes ?? [],
+        indexedFolders: facets.folders ?? [],
         shelves: shelves.shelves ?? {},
         sampleLibraryDir: SAMPLE_LIB_DIR,
         uploadsDir: UPLOADS_DIR,
@@ -261,6 +263,9 @@ async function startServer() {
       }
       if (req.query.sort) args.push('--sort', clampParam(req.query.sort, 40));
       if (req.query.dir) args.push('--dir', clampParam(req.query.dir, 8));
+      if (req.query.duplicatesOnly === 'true' || req.query.duplicatesOnly === '1') {
+        args.push('--duplicates-only');
+      }
       if (req.query.page) {
         const p = Math.max(1, Number(req.query.page) || 1);
         const ps = Math.min(200, Math.max(1, Number(req.query.pageSize ?? 50) || 50));
@@ -269,6 +274,23 @@ async function startServer() {
       res.json(await runCli(args));
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur bibliothèque'});
+    }
+  });
+
+  // Occurrences détaillées d'un chapitre sans relancer la recherche FTS5 complète
+  app.get('/api/occurrences', async (req: Request, res: Response) => {
+    try {
+      const chapterId = Number(req.query.chapterId);
+      const q = String(req.query.q ?? '').trim();
+      const modeRaw = String(req.query.mode ?? 'all');
+      const mode = ['all', 'exact', 'any', 'boolean'].includes(modeRaw) ? modeRaw : 'all';
+      if (!Number.isInteger(chapterId) || chapterId <= 0 || !q) {
+        res.status(400).json({error: 'Paramètres chapterId et q requis.'});
+        return;
+      }
+      res.json(await runCli(['occurrences', '--chapter-id', String(chapterId), '--query', clampParam(q, 240), '--mode', mode]));
+    } catch (err) {
+      res.status(500).json({error: err instanceof Error ? err.message : 'Erreur extraction occurrences'});
     }
   });
 

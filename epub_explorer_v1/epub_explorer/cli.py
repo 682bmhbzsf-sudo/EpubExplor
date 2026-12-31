@@ -13,7 +13,7 @@ from .database import DatabaseManager
 from .indexer import LibraryIndexer
 from .models import SearchQuery
 from .reader_service import EpubReaderService
-from .search_engine import SearchEngine
+from .search_engine import SearchEngine, compile_fts_query
 from .semantic_search import (
     DEFAULT_SEMANTIC_MODEL,
     HybridSearchEngine,
@@ -21,6 +21,7 @@ from .semantic_search import (
     create_default_semantic_backend,
     inspect_semantic_environment,
 )
+from .text_processor import find_chapter_occurrences
 from .volume_scanner import VolumeScanner
 
 
@@ -73,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("favorites")
     sub.add_parser("history")
     sub.add_parser("languages")
+    sub.add_parser("library-facets")
     sub.add_parser("shelf-counts")
 
     p_scan = sub.add_parser("scan")
@@ -114,10 +116,17 @@ def main(argv: list[str] | None = None) -> int:
     p_books.add_argument("--folder", default="")
     p_books.add_argument("--volume", default="")
     p_books.add_argument("--shelf", default="all")
+    p_books.add_argument("--duplicates-only", action="store_true")
     p_books.add_argument("--sort", default="title")
     p_books.add_argument("--dir", default="asc")
     p_books.add_argument("--page", type=int, default=0)
     p_books.add_argument("--page-size", type=int, default=50)
+
+    p_occ = sub.add_parser("occurrences")
+    p_occ.add_argument("--chapter-id", type=int, required=True)
+    p_occ.add_argument("--query", required=True)
+    p_occ.add_argument("--mode", default="all", choices=["all", "exact", "any", "boolean"])
+    p_occ.add_argument("--max", type=int, default=200)
 
     p_book = sub.add_parser("book")
     p_book.add_argument("--id", type=int, required=True)
@@ -226,6 +235,14 @@ def main(argv: list[str] | None = None) -> int:
             _emit({"errors": db.list_scan_errors(scan_history_id=args.scan_id)})
         elif args.cmd == "languages":
             _emit({"languages": db.list_languages()})
+        elif args.cmd == "library-facets":
+            _emit(
+                {
+                    "languages": db.list_languages(),
+                    "volumes": db.list_indexed_volumes(),
+                    "folders": db.list_indexed_folders(),
+                }
+            )
         elif args.cmd == "shelf-counts":
             _emit({"shelves": db.get_library_shelf_counts()})
         elif args.cmd == "scan":
@@ -277,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
                         folder_filter=args.folder,
                         volume_filter=args.volume,
                         shelf=args.shelf,
+                        duplicates_only=bool(args.duplicates_only),
                         sort_by=args.sort,
                         sort_dir=args.dir,
                         page=args.page,
@@ -293,11 +311,34 @@ def main(argv: list[str] | None = None) -> int:
                             folder_filter=args.folder,
                             volume_filter=args.volume,
                             shelf=args.shelf,
+                            duplicates_only=bool(args.duplicates_only),
                             sort_by=args.sort,
                             sort_dir=args.dir,
                         )
                     }
                 )
+        elif args.cmd == "occurrences":
+            ch = db.get_chapter(args.chapter_id)
+            if not ch:
+                _emit({"error": "Chapitre introuvable."})
+                return 1
+            _fts_expr, terms = compile_fts_query(args.query, args.mode)
+            items = find_chapter_occurrences(
+                str(ch.get("extracted_text") or ""),
+                terms,
+                max_length=260,
+                max_occurrences=args.max,
+            )
+            _emit(
+                {
+                    "chapter_id": int(ch["id"]),
+                    "book_id": int(ch["book_id"]),
+                    "query": args.query,
+                    "total": int(items[0]["total"]) if items else 0,
+                    "returned": len(items),
+                    "occurrences": items,
+                }
+            )
         elif args.cmd == "book":
             book = db.get_book_by_id(args.id)
             if not book:

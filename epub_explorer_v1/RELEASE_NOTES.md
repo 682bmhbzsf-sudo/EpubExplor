@@ -26,7 +26,8 @@ epub-explorer
 
 ## Contenu vérifié
 
-- 14 suites `unittest` réussies (0 erreur) couvrant l’extraction EPUB 2/3, la sécurité archive/DRM, l’indexation incrémentale, la préservation lors des scans partiels/échoués/tronqués, l’échappement `LIKE`, FTS5 exact/sans accents/booléen, les doublons, les volumes déconnectés, les favoris, la position de lecture réelle, le rendu lecteur (CSS/SVG/fixed-layout), le TTS, les sauvegardes pré-migration et la restauration vérifiée.
+- **28 suites `unittest` réussies (0 erreur)** couvrant : blocage des systèmes de fichiers virtuels (`/proc`, `/sys`, `/dev`, etc.), extraction EPUB 2/3 et `page-list`, sécurité archive/DRM, indexation incrémentale et reprise persistante `scan_queue` (y compris entrées `processing`), préservation lors des scans partiels/échoués/tronqués, échappement `LIKE`, 8 requêtes FTS5 d’acceptation + `dc:description`, navigation entre occurrences d’un chapitre, filtres volume/dossier/doublons et étagères paginées, volumes déconnectés, favoris, position de lecture réelle, rendu lecteur (CSS/SVG/fixed-layout), TTS, sauvegardes pré-migration et restauration intégrale vérifiée.
+- **Montée en charge mesurée** via `benchmark_load.py` (100, 1 000, 10 000 et 50 000 livres synthétiques + scan réel de 100 EPUB ZIP).
 - Serveur Express local écoutant sur `127.0.0.1` par défaut (avec protection d’origine et jeton `EPUB_EXPLORER_API_TOKEN` optionnel pour tout accès réseau).
 - Aucun appel réseau requis pour le cœur desktop, aucune télémétrie, aucun modèle téléchargé automatiquement.
-- La recherche sémantique reste volontairement reportée après la V1 (interface abstraite préparée uniquement).
+- **Recherche sémantique locale (optionnelle)** : architecture vectorielle `chapter_embeddings` + fusion hybride RRF + `SentenceTransformersProvider` (`local_files_only=True`) intégrée ; modèle neuronal multilingue non exécuté dans le conteneur sans `sentence-transformers`/`numpy`. Voir `docs/SEMANTIC_SEARCH.md`.

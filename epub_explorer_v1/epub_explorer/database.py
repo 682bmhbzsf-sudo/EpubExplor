@@ -638,6 +638,7 @@ class DatabaseManager:
         folder_filter: str = "",
         volume_filter: str = "",
         shelf: str = "all",
+        duplicates_only: bool = False,
     ) -> Tuple[str, List[Any]]:
         clauses: List[str] = []
         params: List[Any] = []
@@ -659,6 +660,8 @@ class DatabaseManager:
         if volume_filter.strip():
             clauses.append("EXISTS (SELECT 1 FROM locations lv WHERE lv.book_id = b.id AND lv.volume_id = ?)")
             params.append(volume_filter.strip())
+        if duplicates_only:
+            clauses.append("(SELECT COUNT(*) FROM locations ld WHERE ld.book_id = b.id) > 1")
 
         shelf_key = (shelf or "all").strip().lower()
         if shelf_key == "recent_opened":
@@ -687,6 +690,7 @@ class DatabaseManager:
         folder_filter: str = "",
         volume_filter: str = "",
         shelf: str = "all",
+        duplicates_only: bool = False,
         sort_by: str = "title",
         sort_dir: str = "asc",
         limit: Optional[int] = None,
@@ -719,6 +723,7 @@ class DatabaseManager:
             folder_filter=folder_filter,
             volume_filter=volume_filter,
             shelf=shelf_key,
+            duplicates_only=duplicates_only,
         )
         limit_sql = ""
         if limit is not None:
@@ -755,6 +760,7 @@ class DatabaseManager:
         folder_filter: str = "",
         volume_filter: str = "",
         shelf: str = "all",
+        duplicates_only: bool = False,
         sort_by: str = "title",
         sort_dir: str = "asc",
         page: int = 1,
@@ -769,6 +775,7 @@ class DatabaseManager:
             folder_filter=folder_filter,
             volume_filter=volume_filter,
             shelf=shelf,
+            duplicates_only=duplicates_only,
         )
         total = int(
             self._conn.execute(f"SELECT COUNT(*) FROM books b {where_sql};", params).fetchone()[0]
@@ -780,6 +787,7 @@ class DatabaseManager:
             folder_filter=folder_filter,
             volume_filter=volume_filter,
             shelf=shelf,
+            duplicates_only=duplicates_only,
             sort_by=sort_by,
             sort_dir=sort_dir,
             limit=safe_size,
@@ -821,6 +829,21 @@ class DatabaseManager:
             "SELECT DISTINCT language FROM books WHERE language != '' ORDER BY language ASC;"
         ).fetchall()
         return [str(r[0]) for r in rows]
+
+    def list_indexed_volumes(self) -> List[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT volume_id FROM locations WHERE volume_id != '' ORDER BY volume_id ASC;"
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def list_indexed_folders(self, limit: int = 200) -> List[str]:
+        rows = self._conn.execute("SELECT file_path FROM locations ORDER BY file_path ASC;").fetchall()
+        folders: Set[str] = set()
+        for r in rows:
+            fp = str(r[0] or "")
+            if fp:
+                folders.add(os.path.dirname(fp))
+        return sorted(folders)[: max(1, int(limit))]
 
     def get_chapter(self, chapter_id: int) -> Optional[Dict[str, Any]]:
         row = self._conn.execute("SELECT * FROM chapters WHERE id = ?;", (chapter_id,)).fetchone()

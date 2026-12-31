@@ -12,6 +12,8 @@ import {
   HardDrive,
   Library,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   X,
@@ -45,6 +47,7 @@ const NAV_ITEMS: Array<{id: NavSection; label: string; icon: typeof Search}> = [
 export default function App() {
   const [section, setSection] = useState<NavSection>('search');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [statsData, setStatsData] = useState<StatsResponse | null>(null);
   const [books, setBooks] = useState<BookRecord[]>([]);
   const [favorites, setFavorites] = useState<FavoriteEntry[]>([]);
@@ -160,9 +163,32 @@ export default function App() {
   return (
     <div className="flex min-h-screen bg-[#F5F6F8] text-slate-900">
       {/* Sidebar desktop */}
-      <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 border-r border-slate-200 bg-white md:block">
-        {sidebarContent}
-      </aside>
+      {!sidebarCollapsed ? (
+        <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 border-r border-slate-200 bg-white md:block">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            title="Replier le menu latéral"
+            aria-label="Replier le menu latéral"
+            className="absolute top-3 right-2.5 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
+          {sidebarContent}
+        </aside>
+      ) : (
+        <div className="sticky top-0 hidden h-screen shrink-0 flex-col items-center border-r border-slate-200 bg-white py-3 md:flex md:w-12">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            title="Déplier le menu latéral"
+            aria-label="Déplier le menu latéral"
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Mobile overlay drawer */}
       {mobileMenuOpen && (
@@ -218,6 +244,8 @@ export default function App() {
             <LibraryView
               books={books}
               languages={statsData?.languages ?? []}
+              volumes={statsData?.indexedVolumes ?? []}
+              folders={statsData?.indexedFolders ?? []}
               shelves={statsData?.shelves}
               onRefresh={() => void refreshAll()}
               onOpenBook={(bookId) => openChapterInReader(bookId, null, '')}

@@ -10,7 +10,7 @@
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#fonctionnalités-v1)
-[![Tests](https://img.shields.io/badge/unittest-22%2F22%20OK-2E7D32?style=flat-square)](#tests-automatisés)
+[![Tests](https://img.shields.io/badge/unittest-28%2F28%20OK-2E7D32?style=flat-square)](#tests-automatisés)
 
 </div>
 
@@ -87,6 +87,9 @@ chmod +x install.sh run.sh backup.sh build_deb.sh
 
 # Ou avec Python 3 système (moteur stdlib compatible)
 PYTHONPATH=. python3 -m unittest discover -s tests -v
+
+# Benchmark de montée en charge (100 à 50 000 livres)
+PYTHONPATH=. python3 benchmark_load.py --counts 100 1000 10000 50000 --with-real-scan 100
 ```
 
 ---
@@ -121,11 +124,12 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer
 ## Fonctionnalités V1
 
 - Détection des volumes internes/externes sous Linux (`/proc/mounts` + `lsblk`).
-- Parcours récursif résilient (espaces, accents, exclusions, protection contre les boucles de liens symboliques et erreurs de permissions, pause/reprise, statuts `completed`/`partial`/`failed`/`cancelled` préservant les livres des dossiers inaccessibles).
-- Extraction EPUB 2 et EPUB 3 (métadonnées, table des matières, chapitres ordonnés selon le *spine*, protection ZIP-bomb, *path traversal* et refus des DRM).
-- Base SQLite persistante en mode WAL (`books`, `locations`, `chapters`, `favorites`, `reading_history`, `scan_history`, `scan_errors`, `schema_migrations`, `chapters_fts`), verrou `RLock`, `busy_timeout = 30s`, sauvegarde pré-migration automatique.
-- Indexation incrémentale via SHA-256 (nouveau, inchangé, modifié, déplacé, doublon, absent uniquement sur parcours réussi du dossier parent).
-- Moteur de recherche FTS5 (`unicode61 remove_diacritics 2`, classement BM25, modes tous les mots / expression exacte / au moins un mot / booléen `AND`/`OR`/`NOT`, pagination, extraits surlignés).
+- Parcours récursif résilient (espaces, accents, exclusions, refus des systèmes de fichiers virtuels `/proc`, `/sys`, `/dev`, etc., protection contre les boucles de liens symboliques et erreurs de permissions, pause/reprise, statuts `completed`/`partial`/`failed`/`cancelled` préservant les livres des dossiers inaccessibles).
+- Extraction EPUB 2 et EPUB 3 (métadonnées dont `dc:description`, `page-list` EPUB 3 / NCX, table des matières, chapitres ordonnés selon le *spine*, protection ZIP-bomb, *path traversal* et refus des DRM).
+- Base SQLite persistante v3 en mode WAL (`books`, `locations`, `chapters`, `favorites`, `reading_history`, `scan_history`, `scan_errors`, `scan_queue`, `chapter_embeddings`, `schema_migrations`, `chapters_fts`), verrou `RLock`, `busy_timeout = 30s`, sauvegarde pré-migration automatique.
+- Indexation incrémentale via SHA-256 par lots avec file persistante `scan_queue` et reprise après interruption (nouveau, inchangé, modifié, déplacé, doublon, absent uniquement sur parcours réussi du dossier parent).
+- Moteur de recherche FTS5 (`unicode61 remove_diacritics 2`, classement BM25, modes tous les mots / expression exacte / au moins un mot / booléen `AND`/`OR`/`NOT`, filtres auteur/titre/langue/volume/statut, tri, groupement par livre, navigation entre occurrences d’un chapitre sans re-recherche FTS5, pagination, extraits surlignés).
+- Bibliothèque avec étagères paginées SQL, filtres disque/volume, dossier et doublons (badge `Doublon ×N`).
 - Lecteur EPUB intégré sandboxé (JavaScript désactivé, réseau bloqué, schéma local `epub://`, mode Auto/Original/Texte adapté, table des matières, taille du texte, thèmes, plein écran, persistance de la progression réelle de lecture et lecture audio locale hors ligne Piper / Speech Dispatcher / eSpeak NG).
 - Sauvegarde en ligne SQLite atomique (`PRAGMA integrity_check`) et restauration vérifiée (`epub-explorer-cli restore`).
 

@@ -1,7 +1,7 @@
 import {useState, type FormEvent, type ReactNode} from 'react';
-import {Bookmark, Copy, Check, BookOpen, Search} from 'lucide-react';
+import {Bookmark, ChevronLeft, ChevronRight, Copy, Check, BookOpen, Search} from 'lucide-react';
 import {api} from '../api';
-import type {BookRecord, SearchEngineMode, SearchHit, SearchMode, SearchResponse} from '../types';
+import type {BookRecord, OccurrenceItem, SearchEngineMode, SearchHit, SearchMode, SearchResponse} from '../types';
 
 interface SearchViewProps {
   books: BookRecord[];
@@ -51,10 +51,21 @@ function renderHighlightedExcerpt(snippetHtml: string): ReactNode {
       .replace(/&#x27;/g, "'")
       .replace(/&amp;/g, '&');
 
-  const parts = snippetHtml.split(/(<mark>.*?<\/mark>)/g);
+  const parts = snippetHtml.split(/(<mark(?:\s+class="occ-active")?>.*?<\/mark>)/g);
   return parts.map((part, idx) => {
+    if (part.startsWith('<mark class="occ-active">') && part.endsWith('</mark>')) {
+      return (
+        <mark key={idx} className="rounded bg-amber-300 px-0.5 font-semibold text-slate-950 ring-1 ring-amber-500/70">
+          {unescape(part.slice(25, -7))}
+        </mark>
+      );
+    }
     if (part.startsWith('<mark>') && part.endsWith('</mark>')) {
-      return <mark key={idx}>{unescape(part.slice(6, -7))}</mark>;
+      return (
+        <mark key={idx} className="rounded bg-amber-100 px-0.5 text-slate-900">
+          {unescape(part.slice(6, -7))}
+        </mark>
+      );
     }
     return <span key={idx}>{unescape(part)}</span>;
   });
@@ -76,6 +87,8 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savedFavKey, setSavedFavKey] = useState<string | null>(null);
+  const [occCache, setOccCache] = useState<Record<string, {items: OccurrenceItem[]; index: number}>>({});
+  const [occLoadingKey, setOccLoadingKey] = useState<string | null>(null);
 
   async function executeSearch(
     nextQuery = query,
@@ -112,10 +125,34 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
         language: languageFilter,
       });
       setResponse(data);
+      setOccCache({});
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la recherche.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleStepOccurrence(hit: SearchHit, delta: number) {
+    const key = `${hit.book_id}-${hit.chapter_id}`;
+    const cached = occCache[key];
+    if (cached && cached.items.length > 0) {
+      const nextIdx = (cached.index + delta + cached.items.length) % cached.items.length;
+      setOccCache((prev) => ({...prev, [key]: {items: cached.items, index: nextIdx}}));
+      return;
+    }
+    const activeQuery = query.trim();
+    if (!activeQuery) return;
+    setOccLoadingKey(key);
+    try {
+      const res = await api.getChapterOccurrences(hit.chapter_id, activeQuery, mode);
+      if (res.occurrences.length === 0) return;
+      const nextIdx = delta >= 0 ? Math.min(1, res.occurrences.length - 1) : res.occurrences.length - 1;
+      setOccCache((prev) => ({...prev, [key]: {items: res.occurrences, index: nextIdx}}));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de charger les occurrences.');
+    } finally {
+      setOccLoadingKey(null);
     }
   }
 
@@ -124,10 +161,10 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
     void executeSearch(query, mode, 1);
   }
 
-  async function handleCopy(hit: SearchHit) {
+  async function handleCopy(hit: SearchHit, excerptOverride?: string) {
     const key = `${hit.book_id}-${hit.chapter_id}`;
     try {
-      await navigator.clipboard.writeText(hit.plain_excerpt);
+      await navigator.clipboard.writeText(excerptOverride ?? hit.plain_excerpt);
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey(null), 1600);
     } catch {
@@ -135,10 +172,10 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
     }
   }
 
-  async function handleAddFavorite(hit: SearchHit) {
+  async function handleAddFavorite(hit: SearchHit, excerptOverride?: string) {
     const key = `${hit.book_id}-${hit.chapter_id}`;
     try {
-      await api.addFavorite(hit.book_id, hit.chapter_id, hit.plain_excerpt);
+      await api.addFavorite(hit.book_id, hit.chapter_id, excerptOverride ?? hit.plain_excerpt);
       setSavedFavKey(key);
       onFavoriteAdded();
       window.setTimeout(() => setSavedFavKey(null), 2000);
@@ -373,6 +410,12 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
               {response.hits.map((hit) => {
                 const key = `${hit.book_id}-${hit.chapter_id}`;
+                const occState = occCache[key];
+                const activeOcc = occState && occState.items[occState.index] ? occState.items[occState.index] : null;
+                const displaySnippet = activeOcc ? activeOcc.snippet_html : hit.snippet_html;
+                const displayExcerpt = activeOcc ? activeOcc.plain_excerpt : hit.plain_excerpt;
+                const occCurrent = activeOcc ? activeOcc.index : 1;
+                const occTotal = activeOcc ? activeOcc.total : hit.occurrence_count;
                 const scoreParts: string[] = [];
                 if (typeof hit.hybrid_score === 'number') scoreParts.push(`RRF ${hit.hybrid_score.toFixed(4)}`);
                 if (typeof hit.semantic_score === 'number') scoreParts.push(`cos ${hit.semantic_score.toFixed(3)}`);
@@ -392,7 +435,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                           </>
                         )}
                         <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                        {hit.occurrence_count} occurrence{hit.occurrence_count > 1 ? 's' : ''}
+                        {occTotal} occurrence{occTotal > 1 ? 's' : ''}
                         {hit.chapters_matched_in_book && hit.chapters_matched_in_book > 1 ? (
                           <>
                             <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
@@ -417,7 +460,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                     </div>
 
                     <p className="max-w-3xl text-sm leading-relaxed text-slate-800">
-                      {renderHighlightedExcerpt(hit.snippet_html)}
+                      {renderHighlightedExcerpt(displaySnippet)}
                     </p>
 
                     <div className="truncate font-mono text-xs text-slate-400" title={hit.file_path}>
@@ -435,7 +478,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleCopy(hit)}
+                        onClick={() => void handleCopy(hit, displayExcerpt)}
                         className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50"
                       >
                         {copiedKey === key ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -443,12 +486,37 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleAddFavorite(hit)}
+                        onClick={() => void handleAddFavorite(hit, displayExcerpt)}
                         className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50"
                       >
                         {savedFavKey === key ? <Check className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
                         {savedFavKey === key ? 'Ajouté aux favoris' : 'Ajouter aux favoris'}
                       </button>
+                      {hit.occurrence_count > 1 && (
+                        <div className="ml-auto flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1 py-0.5 text-xs">
+                          <button
+                            type="button"
+                            disabled={occLoadingKey === key}
+                            onClick={() => void handleStepOccurrence(hit, -1)}
+                            title="Occurrence précédente dans ce chapitre"
+                            className="rounded p-1 text-slate-700 hover:bg-white disabled:opacity-40"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="px-1.5 font-mono text-[11px] font-medium text-[#1F4E5F] tabular-nums">
+                            {occCurrent} / {occTotal}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={occLoadingKey === key}
+                            onClick={() => void handleStepOccurrence(hit, 1)}
+                            title="Occurrence suivante dans ce chapitre"
+                            className="rounded p-1 text-slate-700 hover:bg-white disabled:opacity-40"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </article>
                 );

@@ -65,6 +65,8 @@ export interface StatsResponse {
   stats: AppStats;
   semantic: SemanticStatus;
   languages: string[];
+  indexedVolumes?: string[];
+  indexedFolders?: string[];
   shelves?: ShelfCounts;
   sampleLibraryDir: string;
   uploadsDir: string;
@@ -168,6 +170,25 @@ export interface SearchResponse {
   search_engine?: SearchEngineMode;
   semantic_available?: boolean;
   semantic_model?: string;
+}
+
+export interface OccurrenceItem {
+  index: number;
+  total: number;
+  start: number;
+  end: number;
+  matched_text: string;
+  snippet_html: string;
+  plain_excerpt: string;
+}
+
+export interface OccurrencesResponse {
+  chapter_id: number;
+  book_id: number;
+  query: string;
+  total: number;
+  returned: number;
+  occurrences: OccurrenceItem[];
 }
 
 export interface VolumeInfo {

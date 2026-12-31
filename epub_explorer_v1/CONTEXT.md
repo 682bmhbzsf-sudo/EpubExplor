@@ -1,9 +1,9 @@
 # CONTEXT — EPUB Explorer
 
 > **Dernière mise à jour :** 2026-12-31  
-> **Version courante :** `1.0.0` (Prompt 1 + Prompt 2)  
+> **Version courante :** `1.0.0` (Prompt 1 + Prompt 2 + Prompt 3)  
 > **Environnement cible principal :** Debian 13 (Trixie), Python 3.11+, SQLite 3.40+ avec FTS5 (`unicode61 remove_diacritics 2`)  
-> **Statut global :** Prompt 2 implémenté (schéma v3, `scan_queue` par lots & reprise, FTS5 enrichi + `dc:description`, recherche sémantique locale optionnelle + hybride RRF, `page-list` EPUB 3/NCX, étagères paginées), testé (**22/22 suites `unittest`** dont charge 200/1 000 livres).
+> **Statut global :** Prompt 3 finalisé (refus FS virtuels, navigation d’occurrences par chapitre sans re-recherche FTS5, filtres volume/dossier/doublons et badge `Doublon ×N`, lecteur 3 zones repliables, `benchmark_load.py` jusqu’à 50 000 livres, paquet `.deb` mis à jour), testé (**28/28 suites `unittest`**).
 
 Ce document constitue la **mémoire technique exhaustive** du projet : tout ce qui a été conçu, implémenté, corrigé et vérifié jusqu’à présent, ainsi que tout ce qu’il reste à faire pour les prochaines versions. **Ne rien omettre lors des futures mises à jour.**
 

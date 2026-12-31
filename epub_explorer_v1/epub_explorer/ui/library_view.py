@@ -6,6 +6,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QHeaderView,
@@ -81,6 +82,22 @@ class LibraryView(QWidget):
         self.sort_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
         filters.addWidget(self.sort_combo)
         layout.addLayout(filters)
+
+        loc_filters = QHBoxLayout()
+        self.volume_combo = QComboBox()
+        self.volume_combo.addItem("Tous les disques / volumes", "")
+        self.volume_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
+        loc_filters.addWidget(self.volume_combo)
+
+        self.folder_combo = QComboBox()
+        self.folder_combo.addItem("Tous les dossiers", "")
+        self.folder_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
+        loc_filters.addWidget(self.folder_combo, 1)
+
+        self.duplicates_checkbox = QCheckBox("Doublons uniquement")
+        self.duplicates_checkbox.toggled.connect(self._reset_page_and_refresh)
+        loc_filters.addWidget(self.duplicates_checkbox)
+        layout.addLayout(loc_filters)
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Titre", "Auteur(s)", "Langue", "Chapitres", "Mots", "Emplacements"])
@@ -158,13 +175,38 @@ class LibraryView(QWidget):
                 self.shelf_combo.setItemText(i, f"{shelf_labels[key]} ({counts[key]})")
         self.shelf_combo.blockSignals(False)
 
+        current_vol = str(self.volume_combo.currentData() or "")
+        self.volume_combo.blockSignals(True)
+        self.volume_combo.clear()
+        self.volume_combo.addItem("Tous les disques / volumes", "")
+        for vol in self.db.list_indexed_volumes():
+            self.volume_combo.addItem(vol, vol)
+        vidx = self.volume_combo.findData(current_vol)
+        if vidx >= 0:
+            self.volume_combo.setCurrentIndex(vidx)
+        self.volume_combo.blockSignals(False)
+
+        current_folder = str(self.folder_combo.currentData() or "")
+        self.folder_combo.blockSignals(True)
+        self.folder_combo.clear()
+        self.folder_combo.addItem("Tous les dossiers", "")
+        for folder in self.db.list_indexed_folders():
+            self.folder_combo.addItem(folder, folder)
+        fidx = self.folder_combo.findData(current_folder)
+        if fidx >= 0:
+            self.folder_combo.setCurrentIndex(fidx)
+        self.folder_combo.blockSignals(False)
+
         sort_by = str(self.sort_combo.currentData() or "title")
         sort_dir = "desc" if sort_by in {"word_count", "last_indexed"} else "asc"
         paged = self.db.list_books_paginated(
             title_filter=self.title_input.text(),
             author_filter=self.author_input.text(),
             language_filter=str(self.lang_combo.currentData() or ""),
+            folder_filter=str(self.folder_combo.currentData() or ""),
+            volume_filter=str(self.volume_combo.currentData() or ""),
             shelf=str(self.shelf_combo.currentData() or "all"),
+            duplicates_only=self.duplicates_checkbox.isChecked(),
             sort_by=sort_by,
             sort_dir=sort_dir,
             page=self._page,
@@ -189,7 +231,10 @@ class LibraryView(QWidget):
             self.table.setItem(row_idx, 2, QTableWidgetItem(str(book["language"] or "—")))
             self.table.setItem(row_idx, 3, QTableWidgetItem(str(book["chapter_count"])))
             self.table.setItem(row_idx, 4, QTableWidgetItem(str(book["word_count"])))
-            loc_text = f"{book['location_count']} ({book['location_status']})"
+            loc_count = int(book["location_count"])
+            loc_text = f"{loc_count} ({book['location_status']})"
+            if loc_count > 1:
+                loc_text += " [Doublon]"
             self.table.setItem(row_idx, 5, QTableWidgetItem(loc_text))
             self.table.item(row_idx, 0).setData(Qt.ItemDataRole.UserRole, book["id"])
 

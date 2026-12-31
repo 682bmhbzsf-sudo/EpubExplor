@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
 from ..config import AppConfig
 from ..database import DatabaseManager
 from ..models import SearchHit, SearchQuery
-from ..search_engine import SearchEngine
+from ..search_engine import SearchEngine, compile_fts_query
 from ..semantic_search import HybridSearchEngine, create_default_semantic_backend
+from ..text_processor import find_chapter_occurrences
 
 
 class SearchView(QWidget):
@@ -249,17 +250,47 @@ class SearchView(QWidget):
         )
         actions.addWidget(open_btn)
 
+        state: dict[str, object] = {"excerpt": hit.plain_excerpt, "items": None, "idx": 0}
+
         copy_btn = QPushButton("Copier le passage")
-        copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(hit.plain_excerpt))
+        copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(str(state["excerpt"])))
         actions.addWidget(copy_btn)
 
         fav_btn = QPushButton("Ajouter aux favoris")
-        fav_btn.clicked.connect(lambda: self._add_favorite(hit))
+        fav_btn.clicked.connect(lambda: self._add_favorite(hit, str(state["excerpt"])))
         actions.addWidget(fav_btn)
+
+        if hit.occurrence_count > 1:
+            occ_prev = QPushButton("← Occ.")
+            occ_pos = QLabel(f"1 / {hit.occurrence_count}")
+            occ_pos.setStyleSheet("color: #1F4E5F; font-size: 12px; font-weight: 600; padding: 0 4px;")
+            occ_next = QPushButton("Occ. →")
+
+            def _step_occurrence(delta: int, _hit=hit, _q=raw_query, _mode=str(self.mode_combo.currentData()), _snippet=snippet, _lbl=occ_pos, _st=state) -> None:
+                if _st["items"] is None:
+                    ch = self.db.get_chapter(_hit.chapter_id)
+                    _expr, terms = compile_fts_query(_q, _mode)
+                    _st["items"] = find_chapter_occurrences(str((ch or {}).get("extracted_text") or ""), terms)
+                items = _st["items"]
+                if not items:
+                    return
+                next_idx = (int(_st["idx"]) + delta) % len(items)
+                _st["idx"] = next_idx
+                occ = items[next_idx]
+                _st["excerpt"] = str(occ["plain_excerpt"])
+                _snippet.setText(str(occ["snippet_html"]))
+                _lbl.setText(f"{occ['index']} / {occ['total']}")
+
+            occ_prev.clicked.connect(lambda: _step_occurrence(-1))
+            occ_next.clicked.connect(lambda: _step_occurrence(1))
+            actions.addWidget(occ_prev)
+            actions.addWidget(occ_pos)
+            actions.addWidget(occ_next)
+
         actions.addStretch(1)
         box.addLayout(actions)
         return card
 
-    def _add_favorite(self, hit: SearchHit) -> None:
-        self.db.add_favorite(hit.book_id, hit.chapter_id, hit.plain_excerpt)
+    def _add_favorite(self, hit: SearchHit, passage: Optional[str] = None) -> None:
+        self.db.add_favorite(hit.book_id, hit.chapter_id, passage or hit.plain_excerpt)
         self.favorite_added.emit()

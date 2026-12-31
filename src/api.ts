@@ -2,6 +2,7 @@ import type {
   BookRecord,
   FavoriteEntry,
   LibraryShelf,
+  OccurrencesResponse,
   ReaderPayload,
   ReadingHistoryEntry,
   ResumableScanEntry,
@@ -62,8 +63,10 @@ export const api = {
     title?: string;
     author?: string;
     language?: string;
+    folder?: string;
     volume?: string;
     shelf?: LibraryShelf;
+    duplicatesOnly?: boolean;
     sort?: string;
     dir?: string;
     page?: number;
@@ -73,8 +76,10 @@ export const api = {
     if (params?.title) sp.set('title', params.title);
     if (params?.author) sp.set('author', params.author);
     if (params?.language) sp.set('language', params.language);
+    if (params?.folder) sp.set('folder', params.folder);
     if (params?.volume) sp.set('volume', params.volume);
     if (params?.shelf) sp.set('shelf', params.shelf);
+    if (params?.duplicatesOnly) sp.set('duplicatesOnly', 'true');
     if (params?.sort) sp.set('sort', params.sort);
     if (params?.dir) sp.set('dir', params.dir);
     if (params?.page) sp.set('page', String(params.page));
@@ -82,6 +87,11 @@ export const api = {
     return requestJson<{books: BookRecord[]; total?: number; page?: number; page_size?: number}>(
       `/api/books?${sp.toString()}`,
     );
+  },
+
+  getChapterOccurrences: (chapterId: number, q: string, mode: SearchMode) => {
+    const sp = new URLSearchParams({chapterId: String(chapterId), q, mode});
+    return requestJson<OccurrencesResponse>(`/api/occurrences?${sp.toString()}`);
   },
 
   getBook: (id: number) => requestJson<{book: BookRecord}>(`/api/books/${id}`),

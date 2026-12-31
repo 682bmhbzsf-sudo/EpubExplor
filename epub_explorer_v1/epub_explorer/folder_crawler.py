@@ -72,18 +72,32 @@ class FolderCrawler:
         self.error_total: int = 0
         self.errors_truncated: bool = False
 
+    def _is_virtual_mount_path(self, candidate_path: str) -> bool:
+        normalized = os.path.normpath(os.path.abspath(candidate_path))
+        try:
+            real = os.path.normpath(os.path.realpath(normalized))
+        except OSError:
+            real = normalized
+        for prefix in VIRTUAL_MOUNT_PREFIXES:
+            if (
+                normalized == prefix
+                or normalized.startswith(prefix + "/")
+                or real == prefix
+                or real.startswith(prefix + "/")
+            ):
+                return True
+        return False
+
     def _is_excluded(self, full_path: str, entry_name: str, root_path: str) -> bool:
+        del root_path  # Les systèmes virtuels sont exclus quel que soit le point de départ
         normalized = os.path.normpath(full_path)
         if normalized in self.excluded_paths:
             return True
         for excl in self.excluded_paths:
             if normalized.startswith(excl + os.sep):
                 return True
-        # Ne pas ignorer les répertoires virtuels seulement si explicitement ciblés
-        if root_path == "/":
-            for prefix in VIRTUAL_MOUNT_PREFIXES:
-                if normalized == prefix or normalized.startswith(prefix + "/"):
-                    return True
+        if self._is_virtual_mount_path(normalized):
+            return True
         if entry_name in self.excluded_dir_names:
             return True
         for pattern in self.excluded_dir_names:
@@ -117,6 +131,12 @@ class FolderCrawler:
         self.had_errors = False
         self.error_total = 0
         self.errors_truncated = False
+
+        if self._is_virtual_mount_path(root_str):
+            self.root_accessible = False
+            msg = f"Système de fichiers virtuel ou protégé refusé : {root_str}"
+            self._record_error(root_str, msg, failed_path=root_str)
+            return
 
         try:
             root_is_dir = os.path.isdir(root_str)

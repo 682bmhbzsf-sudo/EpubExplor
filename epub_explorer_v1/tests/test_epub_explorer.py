@@ -1055,6 +1055,237 @@ class TestEpubExplorer(unittest.TestCase):
                 f"paginate_p5={page_ms:.2f}ms"
             )
 
+    # 23. Module 1 (P0) : refus strict des scans directs sur /proc, /sys, /dev et exclusions
+    def test_virtual_filesystem_direct_scan_blocked(self) -> None:
+        indexer = LibraryIndexer(self.db)
+        for virt in ("/proc", "/sys", "/dev"):
+            if not Path(virt).exists():
+                continue
+            crawler = FolderCrawler()
+            discovered = crawler.crawl(virt, volume_id="virt-test")
+            self.assertEqual(discovered, [])
+            self.assertFalse(crawler.root_accessible)
+            self.assertTrue(crawler.had_errors)
+
+            summary = indexer.scan_and_index(virt, volume_id="virt-test")
+            self.assertEqual(summary.status, "failed")
+            self.assertEqual(summary.discovered_count, 0)
+            self.assertEqual(summary.missing_count, 0)
+            self.assertGreaterEqual(summary.error_count, 1)
+
+        # Sous-chemin virtuel également refusé
+        if Path("/proc/self").exists():
+            c2 = FolderCrawler()
+            self.assertEqual(c2.crawl("/proc/self", volume_id="virt-sub"), [])
+            self.assertFalse(c2.root_accessible)
+
+        # Exclusion explicite d'un dossier utilisateur et non-suivi des liens symboliques
+        secret_dir = self.lib_dir / "Exclu"
+        secret_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(
+            self.lib_dir / "Histoire" / "Carnets d'architecture méridionale.epub",
+            secret_dir / "cache.epub",
+        )
+        link_path = self.lib_dir / "lien_boucle"
+        try:
+            link_path.symlink_to(self.lib_dir)
+        except OSError:
+            pass
+        crawler_excl = FolderCrawler(excluded_paths=[str(secret_dir)], follow_symlinks=False)
+        found = crawler_excl.crawl(self.lib_dir, volume_id="vol-excl")
+        self.assertEqual(len(found), 4)
+        self.assertFalse(any("cache.epub" in d.path for d in found))
+
+    # 24. Module 3 : validation des 8 requêtes d'acceptation exactes et requêtes invalides
+    def test_module3_all_eight_acceptance_queries(self) -> None:
+        corpus_dir = self.tmp_dir / "CorpusM3"
+        build_epub_file(
+            corpus_dir / "roman_a.epub",
+            title="Souvenirs de Paris",
+            authors=["Anne Lefèvre"],
+            language="fr",
+            publisher="Éditions Nord",
+            publication_date="2024-02-10",
+            isbn="9782000001015",
+            chapters=[
+                (
+                    "Chapitre 1",
+                    "<p>La nostalgie revient avec le temps qui passe. "
+                    "Amour, solitude et enfance se mêlent sous le ciel de Paris.</p>",
+                ),
+                (
+                    "Chapitre 2",
+                    "<p>La liberté demeure précieuse. Un second passage parle encore de nostalgie et d'amour sans haine.</p>",
+                ),
+            ],
+        )
+        build_epub_file(
+            corpus_dir / "roman_b.epub",
+            title="Carnets de Passion",
+            authors=["Marc Durand"],
+            language="fr",
+            publisher="Éditions Sud",
+            publication_date="2024-06-20",
+            isbn="9782000001022",
+            chapters=[
+                (
+                    "Chapitre 1",
+                    "<p>La passion et l'amour cohabitent parfois avec la haine dans un vieux théâtre.</p>",
+                ),
+            ],
+        )
+        LibraryIndexer(self.db).scan_and_index(corpus_dir, volume_id="vol-m3")
+        engine = SearchEngine(self.db)
+
+        q1 = engine.search(SearchQuery(raw_query="nostalgie", mode="all"))
+        self.assertEqual(q1.total_results, 2)
+
+        q2 = engine.search(SearchQuery(raw_query="le temps qui passe", mode="exact"))
+        self.assertEqual(q2.total_results, 1)
+        self.assertIn("Souvenirs de Paris", q2.hits[0].title)
+
+        q3 = engine.search(SearchQuery(raw_query="amour solitude enfance", mode="all"))
+        self.assertEqual(q3.total_results, 1)
+
+        q4 = engine.search(SearchQuery(raw_query="amour AND solitude", mode="boolean"))
+        self.assertEqual(q4.total_results, 1)
+
+        q5 = engine.search(SearchQuery(raw_query="amour OR passion", mode="boolean"))
+        self.assertEqual(q5.total_results, 3)
+
+        # Seul le chapitre 1 de roman_a ne contient pas le mot « haine » (ch. 2 dit « sans haine » et roman_b contient « haine »)
+        q6 = engine.search(SearchQuery(raw_query="amour NOT haine", mode="boolean"))
+        self.assertEqual(q6.total_results, 1)
+        self.assertEqual(q6.hits[0].chapter_order, 1)
+        self.assertNotIn("haine", q6.hits[0].plain_excerpt.lower())
+
+        q7 = engine.search(SearchQuery(raw_query="liberte", mode="all"))
+        self.assertEqual(q7.total_results, 1)
+        self.assertIn("<mark>liberté</mark>", q7.hits[0].snippet_html.lower())
+
+        # "Paris" figure dans le titre du livre (les 2 chapitres de roman_a) et dans le texte du chapitre 1
+        q8 = engine.search(SearchQuery(raw_query="Paris", mode="all"))
+        self.assertEqual(q8.total_results, 2)
+        self.assertTrue(all("Souvenirs de Paris" in h.title for h in q8.hits))
+        self.assertIn("<mark>paris</mark>", q8.hits[0].snippet_html.lower())
+
+        # Requêtes invalides / vides : aucun crash SQLite
+        for bad in ("", "   ", "AND OR NOT", '"""', "***"):
+            res = engine.search(SearchQuery(raw_query=bad, mode="boolean"))
+            self.assertEqual(res.total_results, 0)
+
+    # 25. Module 5 : navigation sur toutes les occurrences dans un chapitre sans re-recherche FTS5
+    def test_module5_chapter_occurrences_navigation(self) -> None:
+        from epub_explorer.text_processor import find_chapter_occurrences
+
+        text = (
+            "Première mention de la liberté ici. "
+            + ("Phrase intermédiaire très neutre. " * 12)
+            + "Deuxième apparition de liberte au milieu du chapitre. "
+            + ("Autre segment neutre sans mot clé. " * 12)
+            + "Troisième évocation finale de LIBERTÉ."
+        )
+        items = find_chapter_occurrences(text, ["liberte"], max_length=120)
+        self.assertEqual(len(items), 3)
+        self.assertEqual([i["index"] for i in items], [1, 2, 3])
+        self.assertTrue(all(i["total"] == 3 for i in items))
+        self.assertIn('<mark class="occ-active">liberté</mark>', str(items[0]["snippet_html"]))
+        self.assertIn('<mark class="occ-active">liberte</mark>', str(items[1]["snippet_html"]))
+        self.assertIn('<mark class="occ-active">LIBERTÉ</mark>', str(items[2]["snippet_html"]))
+
+    # 26. Module 7 : filtres dossier, volume/disque, tri et doublons exposés
+    def test_module7_folder_volume_sort_and_duplicates_filters(self) -> None:
+        dup_dir = self.lib_dir / "Doublons"
+        dup_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(
+            self.lib_dir / "Histoire" / "Carnets d'architecture méridionale.epub",
+            dup_dir / "copie.epub",
+        )
+        LibraryIndexer(self.db).scan_and_index(self.lib_dir / "Histoire", volume_id="vol-hist")
+        LibraryIndexer(self.db).scan_and_index(self.lib_dir / "Essays", volume_id="vol-ess")
+        LibraryIndexer(self.db).scan_and_index(dup_dir, volume_id="vol-dup")
+
+        self.assertIn("vol-hist", self.db.list_indexed_volumes())
+        self.assertIn("vol-dup", self.db.list_indexed_volumes())
+        folders = self.db.list_indexed_folders()
+        self.assertTrue(any(f.endswith("Histoire") for f in folders))
+        self.assertTrue(any(f.endswith("Doublons") for f in folders))
+
+        by_vol = self.db.list_books_paginated(volume_filter="vol-ess", page=1, page_size=20)
+        self.assertEqual(by_vol["total"], 1)
+
+        by_folder = self.db.list_books_paginated(folder_filter="Doublons", page=1, page_size=20)
+        self.assertEqual(by_folder["total"], 1)
+
+        dups = self.db.list_books_paginated(duplicates_only=True, page=1, page_size=20)
+        self.assertEqual(dups["total"], 1)
+        self.assertEqual(dups["books"][0]["location_count"], 2)
+
+        by_author = self.db.list_books_paginated(sort_by="authors", sort_dir="asc", page=1, page_size=20)
+        authors_list = [b["authors"] for b in by_author["books"]]
+        self.assertEqual(authors_list, sorted(authors_list, key=str.lower))
+
+    # 27. Module 8 : reprise après plantage avec ligne bloquée en 'processing'
+    def test_module8_scan_queue_stale_processing_recovery(self) -> None:
+        indexer = LibraryIndexer(self.db, batch_size=2)
+        partial = indexer.scan_and_index(self.lib_dir, volume_id="vol-crash", max_items=1)
+        self.assertEqual(partial.pending_queue_count, 3)
+        scan_id = int(partial.scan_history_id)
+
+        # Simuler un crash en laissant une ligne bloquée à 'processing'
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE scan_queue
+                SET status = 'processing'
+                WHERE id = (SELECT id FROM scan_queue WHERE scan_history_id = ? AND status = 'pending' LIMIT 1);
+                """,
+                (scan_id,),
+            )
+
+        q_mid = self.db.get_scan_queue_summary(scan_id)
+        self.assertEqual(q_mid["processing"], 1)
+        self.assertEqual(q_mid["pending"], 2)
+
+        resumed = indexer.resume_scan(scan_id, batch_size=2)
+        self.assertEqual(resumed.status, "completed")
+        self.assertEqual(resumed.pending_queue_count, 0)
+        self.assertEqual(self.db.get_stats()["books_count"], 4)
+
+    # 28. Module 9 : sauvegarde/restauration sur copie préserve favoris, historique, emplacements et erreurs
+    def test_module9_backup_restore_preserves_all_user_data(self) -> None:
+        from epub_explorer.models import ScanError
+
+        indexer = LibraryIndexer(self.db)
+        s = indexer.scan_and_index(self.lib_dir, volume_id="vol-m9")
+        book_id = int(self.db.list_books()[0]["id"])
+        ch_id = int(self.db.get_book_chapters(book_id)[0]["id"])
+        self.db.record_reading_position(book_id, ch_id, 0.73, is_finished=True)
+        self.db.add_favorite(book_id, ch_id, "Citation importante à conserver.")
+        self.db.record_scan_errors(s.scan_history_id, [ScanError("/tmp/bad.epub", "ZIP invalide", "indexing")])
+
+        backup_file = self.tmp_dir / "full_backup.db"
+        self.db.backup_to(backup_file)
+
+        # Restaurer sur une nouvelle base copie sans toucher la base courante
+        restored_path = self.tmp_dir / "restored_copy.db"
+        restored_db = DatabaseManager(restored_path)
+        try:
+            safety = restored_db.restore_from(backup_file)
+            self.assertTrue(safety.exists())
+            ok, msg = restored_db.check_integrity()
+            self.assertTrue(ok, msg)
+            self.assertEqual(restored_db.get_stats()["books_count"], 4)
+            self.assertEqual(len(restored_db.list_favorites()), 1)
+            self.assertEqual(restored_db.list_favorites()[0]["passage"], "Citation importante à conserver.")
+            hist = restored_db.list_reading_history()
+            self.assertEqual(len(hist), 1)
+            self.assertAlmostEqual(float(hist[0]["reading_position"]), 0.73, places=2)
+            self.assertEqual(hist[0]["is_finished"], 1)
+            self.assertEqual(len(restored_db.list_scan_errors()), 1)
+        finally:
+            restored_db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
