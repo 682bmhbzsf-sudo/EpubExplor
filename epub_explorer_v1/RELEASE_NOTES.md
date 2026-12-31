@@ -1,3 +1,25 @@
+# EPUB Explorer 1.0.1 — Corrections P2
+
+**Date :** 2026-12-31  
+**Paquet Debian :** `epub-explorer_1.0.1_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour corrective de la 1.0.0 (aucune migration de base, données utilisateur conservées) :
+
+- surlignage du lecteur insensible aux accents, cohérent avec la recherche FTS5 ;
+- espace de travail à trois zones simultanées : Bibliothèque | Résultats | Lecteur ;
+- correction du démarrage de l'interface PySide6 (argument `local_files_only`).
+
+Mise à jour d'une installation 1.0.0 :
+
+```bash
+sudo apt install ./epub-explorer_1.0.1_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
 # EPUB Explorer 1.0.0 — Première release
 
 **Date :** 2026-12-28  

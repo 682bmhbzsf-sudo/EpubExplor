@@ -3,6 +3,20 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
+## [1.0.1] — 2026-12-31 (Corrections P2)
+
+### Corrigé
+- **Surlignage du lecteur insensible aux accents** (`reader_service.py`) : `liberte` surligne `liberté` (et inversement), entités HTML (`&eacute;`, `&#233;`) et caractères combinés NFD pris en compte, limites de mots respectées, plusieurs mots / expressions / `AND`·`OR`·`NOT`·`-mot` interprétés comme par FTS5 (`compile_fts_query`). Balisage, attributs, `<style>`, `<script>`, commentaires et SVG jamais modifiés ; aucune injection depuis la requête. Ligatures (`œ`/`oe`) non dépliées, comme FTS5.
+- **Démarrage de l'interface PySide6** : `SearchView` et `SettingsView` passaient `local_only=` au lieu de `local_files_only=` à `create_default_semantic_backend` (`TypeError` à l'ouverture).
+- **Cartes de résultats Qt** : le bouton « Ouvrir le chapitre » n'était plus lisible (style de carte appliqué aux boutons).
+
+### Modifié
+- **Espace de travail à trois zones simultanées** (Bibliothèque | Résultats | Lecteur) dans l'interface PySide6 (`ui/workspace_view.py`) et l'interface web (`WorkspaceLayout.tsx`) : séparateurs redimensionnables, repli / réouverture de la bibliothèque et des résultats sans perte de contenu, maximisation temporaire du lecteur, réinitialisation. Ouvrir un livre ou un résultat ne change plus d'écran ; le lecteur se positionne sur l'occurrence sélectionnée.
+- Barres de filtres et d'actions en disposition fluide (`ui/flow_layout.py`) et mode compact de la bibliothèque en zone étroite.
+
+### Tests
+- 14 tests de surlignage (`tests/test_highlight_accents.py`), 19 tests d'interface hors écran (`tests/test_workspace_ui.py`, ignorés sans PySide6), 6 tests de logique web (`npm run test:ui-logic`). Les 28 tests 1.0.0 sont inchangés et réussis. Détail : `RAPPORT_CORRECTIONS_P2.md`.
+
 ## [1.0.0] — 2026-12-28 (Première release V1)
 
 ### Ajouté

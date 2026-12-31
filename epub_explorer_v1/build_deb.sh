@@ -134,10 +134,10 @@ fi
 if [ -d "${PROJECT_DIR}/assets" ]; then
   cp -r "${PROJECT_DIR}/assets" "${PKG_DIR}/usr/share/doc/epub-explorer/"
 fi
-cat > "${PKG_DIR}/usr/share/doc/epub-explorer/copyright" <<'EOF'
+cat > "${PKG_DIR}/usr/share/doc/epub-explorer/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: epub-explorer
-Source: Local project release 1.0.0
+Source: Local project release ${VERSION}
 
 Files: *
 Copyright: 2026 EPUB Explorer
@@ -168,7 +168,7 @@ Description: Recherche plein texte et lecture sécurisée de fichiers EPUB
  sans modifier les paquets système Debian.
 EOF
 
-cat > "${PKG_DIR}/DEBIAN/postinst" <<'EOF'
+cat > "${PKG_DIR}/DEBIAN/postinst" <<EOF
 #!/bin/sh
 set -e
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -178,7 +178,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
 echo ""
-echo "EPUB Explorer 1.0.0 installé."
+echo "EPUB Explorer ${VERSION} installé."
 echo "Pour finaliser l'environnement virtuel Python utilisateur (sans modifier Debian) :"
 echo "  epub-explorer-setup"
 echo "Puis lancez :"

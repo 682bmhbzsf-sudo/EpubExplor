@@ -6,7 +6,7 @@
 
 **Application desktop locale de recherche plein texte, d’indexation SQLite FTS5 et de lecture sécurisée pour bibliothèques EPUB sur Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-1F4E5F?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.1-1F4E5F?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#fonctionnalités-v1)
@@ -32,7 +32,7 @@ sha256sum -c SHA256SUMS
 
 # 2. Installer le paquet et ses dépendances système Debian
 sudo apt update
-sudo apt install ./epub-explorer_1.0.0_all.deb
+sudo apt install ./epub-explorer_1.0.1_all.deb
 
 # 3. Créer le venv utilisateur isolé (ne modifie pas les paquets Python système)
 epub-explorer-setup
@@ -75,7 +75,7 @@ chmod +x install.sh run.sh backup.sh build_deb.sh
 | `epub-explorer-setup` / `./install.sh` | Crée/met à jour l’environnement virtuel Python isolé |
 | `epub-explorer-cli` | Interface CLI JSON (stdlib Python 3) |
 | `epub-explorer-backup` / `./backup.sh` | Sauvegarde SQLite en ligne vérifiée (`PRAGMA integrity_check`) |
-| `./build_deb.sh [dossier_sortie]` | Construit le paquet Debian `epub-explorer_1.0.0_all.deb` et `SHA256SUMS` |
+| `./build_deb.sh [dossier_sortie]` | Construit le paquet Debian `epub-explorer_1.0.1_all.deb` et `SHA256SUMS` |
 
 ---
 
