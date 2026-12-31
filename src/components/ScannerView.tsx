@@ -17,9 +17,26 @@ interface LastScanResult {
   indexed: number;
   unchanged: number;
   duplicate: number;
+  preserved: number;
   errors: number;
+  status: string;
   scanId?: number;
   errorDetails: ScanErrorEntry[];
+}
+
+function scanStatusLabel(status: string): string {
+  switch (status) {
+    case 'completed':
+      return 'Terminé';
+    case 'partial':
+      return 'Partiel (inaccessibles préservés)';
+    case 'failed':
+      return 'Échoué (racine inaccessible)';
+    case 'cancelled':
+      return 'Annulé';
+    default:
+      return status;
+  }
 }
 
 export function ScannerView({onIndexUpdated}: ScannerViewProps) {
@@ -64,7 +81,9 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
         indexed: summary.indexed_count,
         unchanged: summary.unchanged_count,
         duplicate: summary.duplicate_count,
+        preserved: summary.preserved_count ?? 0,
         errors: summary.error_count,
+        status: summary.status,
         scanId: summary.scan_history_id,
         errorDetails: summary.error_details ?? [],
       });
@@ -124,10 +143,19 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
       </div>
 
       {lastResult && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
+            lastResult.status === 'failed'
+              ? 'border-red-200 bg-red-50 text-red-900'
+              : lastResult.status === 'partial'
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-slate-200 bg-white text-slate-800'
+          }`}
+        >
           <div className="tabular-nums">
-            Scan terminé : {lastResult.discovered} détecté(s) · {lastResult.indexed} indexé(s) ·{' '}
-            {lastResult.unchanged} inchangé(s) · {lastResult.duplicate} doublon(s) ·{' '}
+            <span className="font-semibold">{scanStatusLabel(lastResult.status)}</span> : {lastResult.discovered} détecté(s) ·{' '}
+            {lastResult.indexed} indexé(s) · {lastResult.unchanged} inchangé(s) · {lastResult.duplicate} doublon(s)
+            {lastResult.preserved > 0 ? ` · ${lastResult.preserved} préservé(s)` : ''} ·{' '}
             {lastResult.errors > 0 ? (
               <button
                 type="button"
@@ -331,7 +359,7 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
                       h.error_count
                     )}
                   </td>
-                  <td className="px-4 py-2.5 text-slate-700">{h.status}</td>
+                  <td className="px-4 py-2.5 text-slate-700">{scanStatusLabel(h.status)}</td>
                 </tr>
               ))}
               {history.length === 0 && (

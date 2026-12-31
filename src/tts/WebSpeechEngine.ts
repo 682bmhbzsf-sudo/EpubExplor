@@ -22,9 +22,9 @@ export function qualityRank(v: SpeechSynthesisVoice): number {
 }
 
 export function qualityLabel(q: VoiceQuality): string {
-  if (q === 'enhanced') return 'Améliorée';
-  if (q === 'network') return 'Réseau';
-  return 'Standard';
+  if (q === 'enhanced') return 'Locale · hors ligne';
+  if (q === 'network') return 'Réseau · peut nécessiter Internet';
+  return 'Locale standard · hors ligne';
 }
 
 export function cleanVoiceName(name: string): string {

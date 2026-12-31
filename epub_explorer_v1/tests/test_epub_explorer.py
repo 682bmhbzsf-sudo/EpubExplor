@@ -426,6 +426,192 @@ class TestEpubExplorer(unittest.TestCase):
         self.assertEqual(len(kerning_sents), 1)
         self.assertIn("glaciaires", kerning_sents[0].text)
 
+    # Scan partiel, dossier inaccessible, racine inaccessible, reprise, troncature et wildcards LIKE
+    def test_partial_and_failed_scans_preserve_inaccessible_books(self) -> None:
+        from unittest.mock import patch
+
+        indexer = LibraryIndexer(self.db)
+        s_init = indexer.scan_and_index(self.lib_dir, volume_id="vol-1")
+        self.assertEqual(s_init.status, "completed")
+        self.assertEqual(s_init.indexed_count, 4)
+
+        histoire_dir = os.path.normpath(os.path.abspath(str(self.lib_dir / "Histoire")))
+        essays_dir = self.lib_dir / "Essays"
+        deleted_epub = essays_dir / "Notes on Alpine Typography.epub"
+        deleted_epub.unlink()
+
+        real_scandir = os.scandir
+
+        def fake_scandir(path):
+            if os.path.normpath(os.path.abspath(str(path))) == histoire_dir:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_scandir(path)
+
+        # 1) Scan partiel : Histoire inaccessible + Essays avec livre réellement supprimé
+        with patch("epub_explorer.folder_crawler.os.scandir", side_effect=fake_scandir):
+            s_partial = indexer.scan_and_index(self.lib_dir, volume_id="vol-1")
+
+        self.assertEqual(s_partial.status, "partial")
+        self.assertEqual(s_partial.error_count, 1)
+        self.assertEqual(s_partial.failed_dirs_count, 1)
+        self.assertEqual(s_partial.preserved_count, 1)
+        self.assertEqual(s_partial.missing_count, 1)
+
+        hist_loc = self.db.get_location_by_path(
+            str(self.lib_dir / "Histoire" / "Carnets d'architecture méridionale.epub")
+        )
+        self.assertIsNotNone(hist_loc)
+        self.assertEqual(hist_loc["status"], "available")
+        self.assertEqual(hist_loc["book_status"], "indexed")
+
+        deleted_loc = self.db.get_location_by_path(str(deleted_epub))
+        self.assertIsNotNone(deleted_loc)
+        self.assertEqual(deleted_loc["status"], "missing")
+
+        errs = self.db.list_scan_errors(s_partial.scan_history_id)
+        self.assertEqual(len(errs), 1)
+        self.assertEqual(errs[0]["stage"], "crawling")
+
+        # 2) Racine inaccessible : scan 'failed', aucun nouveau livre marqué absent
+        missing_root = self.tmp_dir / "disque-demonte"
+        s_failed = indexer.scan_and_index(missing_root, volume_id="vol-1")
+        self.assertEqual(s_failed.status, "failed")
+        self.assertEqual(s_failed.missing_count, 0)
+        hist_loc_after = self.db.get_location_by_path(
+            str(self.lib_dir / "Histoire" / "Carnets d'architecture méridionale.epub")
+        )
+        self.assertEqual(hist_loc_after["status"], "available")
+
+        # 3) Reprise après rétablissement des droits : scan complet sans erreur
+        s_resume = indexer.scan_and_index(self.lib_dir, volume_id="vol-1")
+        self.assertEqual(s_resume.status, "completed")
+        self.assertEqual(s_resume.error_count, 0)
+        self.assertEqual(s_resume.discovered_count, 3)
+
+        # 4) Liste d'erreurs tronquée (> 500) : ne jamais marquer absent
+        def fake_errors_crawler(self_crawler, root_dir, volume_id, controller=None, on_discovered=None):
+            self_crawler.root_accessible = True
+            self_crawler.had_errors = True
+            self_crawler.error_total = 520
+            self_crawler.errors_truncated = True
+            self_crawler.errors = ["err"] * 500
+            self_crawler.failed_dirs = set()
+            return iter([])
+
+        with patch("epub_explorer.folder_crawler.FolderCrawler.iter_epub_files", new=fake_errors_crawler):
+            s_trunc = indexer.scan_and_index(self.lib_dir, volume_id="vol-1")
+        self.assertEqual(s_trunc.status, "partial")
+        self.assertEqual(s_trunc.missing_count, 0)
+        self.assertGreaterEqual(s_trunc.error_count, 520)
+
+    # Échappement des caractères spéciaux SQLite LIKE (% et _) dans mark_missing_locations_in_root
+    def test_like_wildcard_escape_in_missing_reconciliation(self) -> None:
+        wild_dir = self.tmp_dir / "livres_100%"
+        sibling_dir = self.tmp_dir / "livresX100abc"
+        wild_dir.mkdir(parents=True, exist_ok=True)
+        sibling_dir.mkdir(parents=True, exist_ok=True)
+        wild_epub = wild_dir / "a.epub"
+        sibling_epub = sibling_dir / "b.epub"
+        shutil.copy2(self.lib_dir / "Histoire" / "Carnets d'architecture méridionale.epub", wild_epub)
+        shutil.copy2(self.lib_dir / "Essays" / "Notes on Alpine Typography.epub", sibling_epub)
+
+        indexer = LibraryIndexer(self.db)
+        indexer.scan_and_index(wild_dir, volume_id="vol-w")
+        indexer.scan_and_index(sibling_dir, volume_id="vol-s")
+
+        # Un scan vide de livres_100% ne doit JAMAIS affecter livresX100abc
+        self.db.mark_missing_locations_in_root(str(wild_dir), set())
+        self.assertEqual(self.db.get_location_by_path(str(wild_epub))["status"], "missing")
+        self.assertEqual(self.db.get_location_by_path(str(sibling_epub))["status"], "available")
+
+    # Sauvegarde vérifiée avant migration v1 -> v2 et restauration sûre
+    def test_pre_migration_backup_and_verified_restore(self) -> None:
+        import sqlite3
+
+        legacy_path = self.tmp_dir / "legacy_v1.db"
+        conn = sqlite3.connect(str(legacy_path))
+        conn.executescript(
+            """
+            CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+            INSERT INTO schema_migrations(version, applied_at) VALUES (1, '2026-01-01T00:00:00+00:00');
+            CREATE TABLE books (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, authors TEXT NOT NULL DEFAULT '',
+                publisher TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '',
+                publication_date TEXT NOT NULL DEFAULT '', isbn TEXT NOT NULL DEFAULT '',
+                file_size INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL UNIQUE,
+                word_count INTEGER NOT NULL DEFAULT 0, chapter_count INTEGER NOT NULL DEFAULT 0,
+                last_indexed TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexed'
+            );
+            CREATE TABLE locations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL,
+                file_path TEXT NOT NULL UNIQUE, volume_id TEXT NOT NULL,
+                last_seen TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0,
+                file_mtime REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'available'
+            );
+            CREATE TABLE chapters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL,
+                chapter_order INTEGER NOT NULL, chapter_title TEXT NOT NULL,
+                source_href TEXT NOT NULL, extracted_text TEXT NOT NULL,
+                word_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE favorites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL,
+                chapter_id INTEGER, passage TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE reading_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER NOT NULL UNIQUE,
+                chapter_id INTEGER, reading_position REAL NOT NULL DEFAULT 0.0,
+                last_opened TEXT NOT NULL
+            );
+            CREATE TABLE scan_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, volume_path TEXT NOT NULL,
+                started_at TEXT NOT NULL, finished_at TEXT,
+                discovered_count INTEGER NOT NULL DEFAULT 0, indexed_count INTEGER NOT NULL DEFAULT 0,
+                error_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running'
+            );
+            INSERT INTO books (title, sha256, last_indexed) VALUES ('Livre Legacy', 'abc123', '2026-01-01T00:00:00+00:00');
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = DatabaseManager(legacy_path)
+        try:
+            self.assertIsNotNone(migrated.last_migration_backup)
+            self.assertTrue(migrated.last_migration_backup.exists())
+            ok, _ = migrated.check_integrity()
+            self.assertTrue(ok)
+            self.assertEqual(migrated.get_stats()["books_count"], 1)
+            # La sauvegarde pré-migration doit encore être en version 1 et intègre
+            bconn = sqlite3.connect(str(migrated.last_migration_backup))
+            try:
+                ver = bconn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0]
+                self.assertEqual(ver, 1)
+                self.assertEqual(bconn.execute("PRAGMA integrity_check;").fetchone()[0], "ok")
+            finally:
+                bconn.close()
+        finally:
+            migrated.close()
+
+        # Cycle sauvegarde / modification / restauration / rejet sauvegarde corrompue
+        LibraryIndexer(self.db).scan_and_index(self.lib_dir, volume_id="vol-1")
+        good_backup = self.db.backup_to(self.tmp_dir / "good.db")
+        self.db.remove_book(self.db.list_books()[0]["id"])
+        self.assertEqual(self.db.get_stats()["books_count"], 3)
+
+        bad_backup = self.tmp_dir / "corrupt.db"
+        bad_backup.write_bytes(b"corrupted sqlite content")
+        with self.assertRaises(Exception):
+            self.db.restore_from(bad_backup)
+        self.assertEqual(self.db.get_stats()["books_count"], 3)
+
+        safety = self.db.restore_from(good_backup)
+        self.assertTrue(safety.exists())
+        self.assertEqual(self.db.get_stats()["books_count"], 4)
+        ok, _ = self.db.check_integrity()
+        self.assertTrue(ok)
+
 
 if __name__ == "__main__":
     unittest.main()

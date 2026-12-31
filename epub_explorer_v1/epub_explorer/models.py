@@ -147,6 +147,8 @@ class ScanSummary:
     unchanged_count: int = 0
     duplicate_count: int = 0
     missing_count: int = 0
+    preserved_count: int = 0
+    failed_dirs_count: int = 0
     error_count: int = 0
     status: str = "completed"
     errors: List[str] = field(default_factory=list)

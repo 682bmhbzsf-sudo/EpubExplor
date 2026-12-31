@@ -69,12 +69,20 @@ class LibraryIndexer:
         summary.discovered_count = len(discovered)
         summary.errors.extend(crawler.errors)
         summary.error_details.extend(crawler.error_details)
-        summary.error_count += len(crawler.errors)
+        summary.failed_dirs_count = len(crawler.failed_dirs)
+        crawl_error_count = max(crawler.error_total, len(crawler.errors))
+        summary.error_count += crawl_error_count
 
         if controller and controller.is_cancelled:
             summary.status = "cancelled"
             self.db.record_scan_errors(scan_id, summary.error_details)
             self.db.finish_scan_record(scan_id, summary.discovered_count, 0, summary.error_count, "cancelled")
+            return summary
+
+        if not crawler.root_accessible:
+            summary.status = "failed"
+            self.db.record_scan_errors(scan_id, summary.error_details)
+            self.db.finish_scan_record(scan_id, summary.discovered_count, 0, summary.error_count, "failed")
             return summary
 
         seen_paths: Set[str] = set()
@@ -85,7 +93,7 @@ class LibraryIndexer:
                 summary.status = "cancelled"
                 break
 
-            seen_paths.add(item.path)
+            seen_paths.add(os.path.normpath(os.path.abspath(item.path)))
             if on_progress:
                 on_progress("indexing", idx, total, f"Traitement de {Path(item.path).name}")
 
@@ -106,7 +114,21 @@ class LibraryIndexer:
                 summary.error_details.append(ScanError(file_path=item.path, message=outcome, stage="indexing"))
 
         if summary.status != "cancelled":
-            summary.missing_count = self.db.mark_missing_locations_in_root(root_str, seen_paths)
+            if crawler.errors_truncated:
+                # Sécurité conservative : liste d'erreurs tronquée => ne rien marquer absent
+                summary.status = "partial"
+                summary.preserved_count = self.db.count_locations_in_root(root_str, seen_paths)
+            else:
+                missing_count, preserved_count = self.db.mark_missing_locations_in_root(
+                    root_str,
+                    seen_paths,
+                    excluded_dirs=crawler.failed_dirs,
+                    return_preserved=True,
+                )
+                summary.missing_count = missing_count
+                summary.preserved_count = preserved_count
+                if crawler.had_errors or summary.error_count > 0:
+                    summary.status = "partial"
 
         self.db.record_scan_errors(scan_id, summary.error_details)
         self.db.finish_scan_record(

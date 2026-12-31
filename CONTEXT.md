@@ -3,7 +3,7 @@
 > **Dernière mise à jour :** 2026-12-28  
 > **Version courante :** `1.0.0` (Release V1)  
 > **Environnement cible principal :** Debian 13 (Trixie), Python 3.11+, SQLite 3.40+ avec FTS5 (`unicode61 remove_diacritics 2`)  
-> **Statut global :** V1 fonctionnelle, testée (9/9 suites `unittest`), paquet `.deb` construit et vérifié, atelier web interactif opérationnel.
+> **Statut global :** V1 consolidée et fiabilisée (Prompt 1), testée (**14/14 suites `unittest`**), paquet `.deb` reconstruit et vérifié, atelier web interactif opérationnel.
 
 Ce document constitue la **mémoire technique exhaustive** du projet : tout ce qui a été conçu, implémenté, corrigé et vérifié jusqu’à présent, ainsi que tout ce qu’il reste à faire pour les prochaines versions. **Ne rien omettre lors des futures mises à jour.**
 
@@ -70,16 +70,21 @@ Ce document constitue la **mémoire technique exhaustive** du projet : tout ce q
   2. *Mémoire des océans et courants* (Henri Moreau & Nadia Benali, FR, EPUB 3)
   3. *Systèmes locaux et bases durables* (Laurent Girard, FR, EPUB 2)
   4. *Notes on Alpine Typography* (Thomas Weber, EN, EPUB 3)
-- **9 suites `unittest` exécutées et validées (0 erreur, ~0,23 s)** :
+- **14 suites `unittest` exécutées et validées (0 erreur)** :
   1. Détection `.epub`/`.EPUB` et chemins avec espaces/accents.
   2. Métadonnées complètes, TOC et ordre du *spine*.
-  3. EPUB corrompu, attaque *path traversal* (`../../etc/passwd`) et fichier DRM (l’indexation continue malgré l’erreur).
+  3. EPUB corrompu, attaque *path traversal* (`../../etc/passwd`) et fichier DRM (l’indexation continue malgré l’erreur, erreur persistée dans `scan_errors`).
   4. Détection des doublons sans duplication du contenu indexé.
   5. Cycle incrémental complet (nouveau, inchangé, déplacé, modifié, absent sans suppression).
   6. Recherche exacte, insensible aux accents/casse, opérateurs booléens `AND`/`OR`/`NOT`, assainissement requête malformée et extraits `<mark>`.
   7. Persistance de la position de lecture et des favoris.
   8. Volumes déconnectés et préservation des données de la bibliothèque.
   9. Sanitisation du lecteur, intégrité SQLite, sauvegarde en ligne et refus explicite du module sémantique désactivé.
+  10. Fidélité lecteur : CSS attribut inversé, `@import`, `url()`, SVG `<image>`, fixed-layout, développement balises auto-fermées, texte inline (`H2O`, `XIVe siècle`), flux `epub://`.
+  11. TTS hors ligne : découpage de phrases françaises, tri qualité des voix, commandes `shell=False` sûres (`--`), extraction sans coupures InDesign (`glaciaires`).
+  12. Scans partiels, dossiers inaccessibles (`PermissionError`), racine inaccessible (`failed`), reprise après erreur et troncature > 500 erreurs.
+  13. Échappement SQLite `LIKE` (`%` / `_` / `\`) dans `mark_missing_locations_in_root()`.
+  14. Sauvegarde pré-migration automatique v1 → v2, rejet d’une sauvegarde corrompue et restauration vérifiée `restore_from()`.
 
 ### 2.5 Scripts, empaquetage Debian 13 et release `1.0.0`
 
@@ -133,7 +138,7 @@ Ce document constitue la **mémoire technique exhaustive** du projet : tout ce q
 7. **Indexation par lots optimisée** : regrouper les commits SQLite par lots configurables (`batch_size` de `config.py`, déjà défini à 25 mais à exploiter dans `indexer.py`) pour accélérer drastiquement les scans initiaux sur de gros disques.
 8. **Pagination côté base dans `Bibliothèque`** : éviter de charger tous les livres en mémoire lorsqu’une bibliothèque dépasse plusieurs dizaines de milliers d’entrées (`LIMIT`/`OFFSET` + `COUNT(*)` dans `database.py` et `library_view.py`).
 9. **Gestion UI des fichiers absents et doublons** : ajouter un onglet/filtre dédié *Absents* et *Doublons* avec actions assistées (re-lier vers un nouveau chemin, supprimer l’entrée orpheline après confirmation).
-10. **Sauvegarde de la position de scroll exacte** : dans `ReaderWidget` (Qt WebEngine) et `ReaderView` (web), capter et restaurer le ratio de défilement réel (actuellement `reading_position` sauvegarde le chapitre et une position de base `0.0` / `0.1`).
+10. **Sauvegarde exacte du défilement pixel dans `iframe sandbox=""` (web) et Qt WebEngine** : la position réelle est désormais enregistrée et restaurée sans écrasement à `0.0` ni constante `0.1` (scroll natif `QWebEnginePage` / `QTextBrowser` / panneau audio + index de phrase TTS + ancre `findText` sans JS). Une précision au pixel près côté `<iframe sandbox="">` web reste volontairement exclue tant que JavaScript reste désactivé dans le bac à sable.
 11. **Action « Consulter les autres occurrences »** : afficher la liste complète de tous les passages correspondants dans le même chapitre (actuellement seule la première fenêtre d’extrait est affichée dans la carte de résultat).
 12. **Export / édition des paramètres complets dans l’UI PySide6** : rendre configurables le répertoire de stockage de la base, la taille de police/thème par défaut du lecteur, la pagination, et les volumes sélectionnés (persistance automatique de la case cochée dans `scanner_view.py`).
 13. **Tests d’intégration GUI & charge** : ajouter des tests `pytest-qt` sur Debian 13, un test de benchmark sur 1 000–5 000 EPUB synthétiques et un test sur des fichiers EPUB mal formés issus du terrain (encodages variés, `toc.ncx` cassé, images manquantes).

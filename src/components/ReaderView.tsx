@@ -135,7 +135,11 @@ export function ReaderView({
   // État TTS Web Speech API (repris de LibreLector)
   const ttsEngineRef = useRef<WebSpeechEngine | null>(null);
   const sentenceRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const audioScrollRef = useRef<HTMLDivElement | null>(null);
   const autoAdvanceRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSavedKeyRef = useRef<string>('');
+  const [chapterProgress, setChapterProgress] = useState<number>(0);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [ttsLang, setTtsLang] = useState<string>('fr');
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
@@ -188,6 +192,9 @@ export function ReaderView({
       window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
     }
     return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
       if (WebSpeechEngine.isAvailable()) {
         window.speechSynthesis.removeEventListener('voiceschanged', refreshVoices);
       }
@@ -195,6 +202,39 @@ export function ReaderView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const selectedVoice = useMemo(
+    () => filteredVoices.find((v) => v.voiceURI === selectedVoiceURI) ?? null,
+    [filteredVoices, selectedVoiceURI],
+  );
+
+  function scheduleSavePosition(bookId: number, chapterId: number, ratio: number, immediate = false) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+    setChapterProgress(clamped);
+    const key = `${bookId}:${chapterId}:${Math.round(clamped * 1000)}`;
+    if (key === lastSavedKeyRef.current) return;
+
+    const persist = () => {
+      if (key === lastSavedKeyRef.current) return;
+      lastSavedKeyRef.current = key;
+      void api
+        .saveReadingPosition(bookId, chapterId, clamped)
+        .then(() => onHistoryUpdated())
+        .catch(() => {
+          // Ne pas bloquer la lecture si la sauvegarde échoue ponctuellement
+        });
+    };
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (immediate) {
+      persist();
+    } else {
+      saveTimerRef.current = setTimeout(persist, 650);
+    }
+  }
 
   // Recalculer automatiquement la meilleure voix lorsqu'on change la langue
   useEffect(() => {
@@ -247,7 +287,13 @@ export function ReaderView({
 
     const engine = ttsEngineRef.current ?? new WebSpeechEngine();
     ttsEngineRef.current = engine;
-    engine.onSentence = (idx) => setActiveSentenceIndex(idx);
+    engine.onSentence = (idx) => {
+      setActiveSentenceIndex(idx);
+      if (activeBookId !== null && payload) {
+        const ratio = customSentences.length > 1 ? idx / (customSentences.length - 1) : 0;
+        scheduleSavePosition(activeBookId, payload.active_chapter.id, ratio);
+      }
+    };
     engine.onStateChange = (s) => setTtsState(s);
     engine.onFinished = () => {
       if (payload && currentIdx >= 0 && currentIdx < payload.chapters.length - 1 && activeBookId !== null) {
@@ -304,14 +350,27 @@ export function ReaderView({
         layoutMode: nextLayoutMode,
       });
       setPayload(data);
-      setActiveSentenceIndex(0);
       const cid = data.active_chapter.id;
-      await api.saveReadingPosition(bookId, cid, 0.1);
-      onHistoryUpdated();
+      const nextSentences = splitSentences(data.speech_text || data.active_chapter.extracted_text);
+      const saved = data.reading_position;
+      const isSameSavedChapter = saved && saved.chapter_id === cid;
+      const restoredRatio = isSameSavedChapter
+        ? Math.max(0, Math.min(1, Number(saved.reading_position ?? 0)))
+        : 0;
+      const restoredSentenceIdx =
+        nextSentences.length > 1 ? Math.round(restoredRatio * (nextSentences.length - 1)) : 0;
+
+      setChapterProgress(restoredRatio);
+      setActiveSentenceIndex(Math.max(0, Math.min(restoredSentenceIdx, Math.max(0, nextSentences.length - 1))));
+      if (isSameSavedChapter) {
+        lastSavedKeyRef.current = `${bookId}:${cid}:${Math.round(restoredRatio * 1000)}`;
+      } else {
+        // Nouveau chapitre choisi : enregistrer la reprise réelle à 0 % (sans constante arbitraire 0.1)
+        scheduleSavePosition(bookId, cid, 0, true);
+      }
 
       if (autoAdvanceRef.current) {
         autoAdvanceRef.current = false;
-        const nextSentences = splitSentences(data.speech_text || data.active_chapter.extracted_text);
         if (nextSentences.length > 0) {
           startReadingAt(0, nextSentences);
         }
@@ -733,7 +792,18 @@ export function ReaderView({
           )}
 
           {viewMode === 'audio' ? (
-            <div className={`h-full overflow-y-auto px-6 py-8 sm:px-10 ${audioSurfaceClass}`}>
+            <div
+              ref={audioScrollRef}
+              onScroll={(e) => {
+                if (ttsState === 'playing' || !payload || activeBookId === null) return;
+                const el = e.currentTarget;
+                const maxScroll = el.scrollHeight - el.clientHeight;
+                if (maxScroll > 20) {
+                  scheduleSavePosition(activeBookId, payload.active_chapter.id, el.scrollTop / maxScroll);
+                }
+              }}
+              className={`h-full overflow-y-auto px-6 py-8 sm:px-10 ${audioSurfaceClass}`}
+            >
               <div className="mx-auto max-w-3xl space-y-2">
                 <h2 className="mb-4 text-lg font-semibold">
                   {payload?.active_chapter.chapter_title}
@@ -789,7 +859,13 @@ export function ReaderView({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <span>
           {viewMode === 'audio'
-            ? `Lecture synchronisée · Phrase ${sentences.length > 0 ? activeSentenceIndex + 1 : 0} / ${sentences.length} (voix système du navigateur)`
+            ? `Lecture synchronisée · Phrase ${sentences.length > 0 ? activeSentenceIndex + 1 : 0} / ${sentences.length} (${
+                selectedVoice
+                  ? selectedVoice.localService
+                    ? 'voix navigateur locale — hors ligne'
+                    : 'voix navigateur réseau — peut nécessiter Internet'
+                  : 'Web Speech API du navigateur ; hors ligne complet via Piper/eSpeak sur Debian 13'
+              })`
             : 'Contenu EPUB affiché dans un bac à sable strict (JavaScript désactivé, requêtes réseau externes bloquées).'}
         </span>
         {payload && (
@@ -798,6 +874,7 @@ export function ReaderView({
               ? `Original / page fixe${payload.page_width && payload.page_height ? ` (${payload.page_width}×${payload.page_height}px)` : ''}`
               : 'Texte adapté'}{' '}
             · Chapitre {payload.active_chapter.chapter_order} / {payload.chapters.length} ·{' '}
+            Progression {Math.round(chapterProgress * 100)} % ·{' '}
             {payload.active_chapter.word_count.toLocaleString('fr-FR')} mots
           </span>
         )}

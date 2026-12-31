@@ -1,10 +1,11 @@
 import {execFile} from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import dotenv from 'dotenv';
-import express, {type Request, type Response} from 'express';
+import express, {type NextFunction, type Request, type Response} from 'express';
 
 dotenv.config();
 
@@ -17,9 +18,73 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const DB_PATH = path.join(DATA_DIR, 'library.db');
 const BACKUP_TMP = path.join(DATA_DIR, 'library-backup.db');
 const PORT = Number(process.env.PORT || 3000);
+const IS_CLOUD_RUN = Boolean(process.env.K_SERVICE);
+const ALLOW_LAN = process.env.ALLOW_LAN === 'true';
+const HOST = process.env.HOST?.trim() || (ALLOW_LAN || IS_CLOUD_RUN ? '0.0.0.0' : '127.0.0.1');
+const API_TOKEN = process.env.EPUB_EXPLORER_API_TOKEN?.trim() || '';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 
 fs.mkdirSync(SAMPLE_LIB_DIR, {recursive: true});
 fs.mkdirSync(UPLOADS_DIR, {recursive: true});
+
+function isLoopbackBind(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host.toLowerCase());
+}
+
+function tokensEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isSameOriginRequest(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const parsedOrigin = new URL(origin);
+    const forwardedHost = String(req.headers['x-forwarded-host'] ?? '').split(',')[0].trim();
+    const requestHost = (forwardedHost || String(req.headers.host ?? '')).trim().toLowerCase();
+    return Boolean(requestHost) && parsedOrigin.host.toLowerCase() === requestHost;
+  } catch {
+    return false;
+  }
+}
+
+function requireMutationAccess(req: Request, res: Response, next: NextFunction): void {
+  if (!isSameOriginRequest(req)) {
+    res.status(403).json({error: 'Origine de requête refusée.'});
+    return;
+  }
+  if (API_TOKEN) {
+    const authHeader = String(req.headers.authorization ?? '');
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    if (!match || !tokensEqual(match[1].trim(), API_TOKEN)) {
+      res.status(401).json({error: 'Jeton d’autorisation manquant ou invalide.'});
+      return;
+    }
+    next();
+    return;
+  }
+  // En mode exposition LAN explicite hors conteneur managé, refuser les mutations sans jeton
+  if (!isLoopbackBind(HOST) && !IS_CLOUD_RUN) {
+    res.status(403).json({
+      error: 'EPUB_EXPLORER_API_TOKEN doit être défini pour autoriser les modifications sur un accès réseau.',
+    });
+    return;
+  }
+  next();
+}
+
+function isZipHeader(buf: Buffer): boolean {
+  if (buf.length < 4) return false;
+  // Local file header PK\x03\x04 ou archive vide PK\x05\x06
+  return buf[0] === 0x50 && buf[1] === 0x4b && ((buf[2] === 0x03 && buf[3] === 0x04) || (buf[2] === 0x05 && buf[3] === 0x06));
+}
+
+function clampParam(value: unknown, maxLen = 200): string {
+  return String(value ?? '').slice(0, maxLen);
+}
 
 async function runCli(args: string[]): Promise<Record<string, unknown>> {
   const {stdout} = await execFileAsync(
@@ -88,7 +153,13 @@ async function startServer() {
   await ensureBootstrapLibrary();
 
   const app = express();
-  app.use(express.json({limit: '25mb'}));
+  app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  app.use(express.json({limit: '28mb'}));
 
   // Stats et état général
   app.get('/api/stats', async (_req: Request, res: Response) => {
@@ -136,13 +207,13 @@ async function startServer() {
         }
       }
       if (req.query.author) {
-        args.push('--author', String(req.query.author));
+        args.push('--author', clampParam(req.query.author));
       }
       if (req.query.title) {
-        args.push('--title', String(req.query.title));
+        args.push('--title', clampParam(req.query.title));
       }
       if (req.query.language) {
-        args.push('--language', String(req.query.language));
+        args.push('--language', clampParam(req.query.language, 32));
       }
       const data = await runCli(args);
       res.json(data);
@@ -155,12 +226,12 @@ async function startServer() {
   app.get('/api/books', async (req: Request, res: Response) => {
     try {
       const args = ['books'];
-      if (req.query.title) args.push('--title', String(req.query.title));
-      if (req.query.author) args.push('--author', String(req.query.author));
-      if (req.query.language) args.push('--language', String(req.query.language));
-      if (req.query.folder) args.push('--folder', String(req.query.folder));
-      if (req.query.sort) args.push('--sort', String(req.query.sort));
-      if (req.query.dir) args.push('--dir', String(req.query.dir));
+      if (req.query.title) args.push('--title', clampParam(req.query.title));
+      if (req.query.author) args.push('--author', clampParam(req.query.author));
+      if (req.query.language) args.push('--language', clampParam(req.query.language, 32));
+      if (req.query.folder) args.push('--folder', clampParam(req.query.folder, 300));
+      if (req.query.sort) args.push('--sort', clampParam(req.query.sort, 40));
+      if (req.query.dir) args.push('--dir', clampParam(req.query.dir, 8));
       res.json(await runCli(args));
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur bibliothèque'});
@@ -180,7 +251,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/books/:id/reindex', async (req: Request, res: Response) => {
+  app.post('/api/books/:id/reindex', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -193,7 +264,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/books/:id', async (req: Request, res: Response) => {
+  app.delete('/api/books/:id', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -207,25 +278,52 @@ async function startServer() {
   });
 
   // Import réel d'un fichier EPUB depuis l'ordinateur de l'utilisateur
-  app.post('/api/upload-epub', async (req: Request, res: Response) => {
+  app.post('/api/upload-epub', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const {filename, contentBase64} = req.body ?? {};
       if (typeof contentBase64 !== 'string' || !contentBase64.length) {
         res.status(400).json({error: 'Contenu EPUB manquant.'});
         return;
       }
+      const cleanedB64 = contentBase64.replace(/\s+/g, '');
+      if (cleanedB64.length > 28 * 1024 * 1024 || !/^[A-Za-z0-9+/=]+$/.test(cleanedB64)) {
+        res.status(400).json({error: 'Encodage base64 invalide ou fichier trop volumineux.'});
+        return;
+      }
       const safeName = sanitizeUploadFilename(String(filename ?? 'livre.epub'));
-      const buffer = Buffer.from(contentBase64, 'base64');
+      const buffer = Buffer.from(cleanedB64, 'base64');
       if (buffer.length === 0 || buffer.length > 20 * 1024 * 1024) {
         res.status(400).json({error: 'Taille de fichier invalide (limite 20 Mio dans l’atelier web).'});
         return;
       }
-      const destPath = path.join(UPLOADS_DIR, safeName);
-      fs.writeFileSync(destPath, buffer);
+      if (!isZipHeader(buffer)) {
+        res.status(400).json({error: 'Le fichier importé ne semble pas être une archive EPUB/ZIP valide.'});
+        return;
+      }
+      const digestPrefix = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 8);
+      let destPath = path.resolve(UPLOADS_DIR, safeName);
+      if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
+        res.status(400).json({error: 'Nom de fichier refusé.'});
+        return;
+      }
+      if (fs.existsSync(destPath)) {
+        const stem = safeName.replace(/\.epub$/i, '');
+        destPath = path.resolve(UPLOADS_DIR, `${stem}-${digestPrefix}.epub`);
+        if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({error: 'Nom de fichier refusé.'});
+          return;
+        }
+      }
+      const existedBefore = fs.existsSync(destPath);
+      if (!existedBefore) {
+        fs.writeFileSync(destPath, buffer);
+      }
       const result = await runCli(['index-file', '--path', destPath, '--volume-id', 'web-upload']);
       const outcome = String(result.outcome ?? '');
       if (!['indexed', 'updated', 'moved', 'duplicate', 'unchanged'].includes(outcome)) {
-        fs.rmSync(destPath, {force: true});
+        if (!existedBefore) {
+          fs.rmSync(destPath, {force: true});
+        }
         res.status(400).json({error: outcome || 'Fichier EPUB invalide ou protégé.'});
         return;
       }
@@ -257,7 +355,7 @@ async function startServer() {
         if (['paper', 'sepia', 'dark'].includes(t)) args.push('--theme', t);
       }
       if (req.query.highlight) {
-        args.push('--highlight', String(req.query.highlight));
+        args.push('--highlight', clampParam(req.query.highlight, 180));
       }
       if (req.query.layoutMode) {
         const lm = String(req.query.layoutMode);
@@ -270,12 +368,12 @@ async function startServer() {
   });
 
   // Position de lecture
-  app.post('/api/reading-position', async (req: Request, res: Response) => {
+  app.post('/api/reading-position', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const bookId = Number(req.body?.bookId);
       const chapterId = Number(req.body?.chapterId);
       const position = Number(req.body?.position ?? 0);
-      if (!Number.isInteger(bookId) || !Number.isInteger(chapterId)) {
+      if (!Number.isInteger(bookId) || bookId <= 0 || !Number.isInteger(chapterId) || chapterId <= 0) {
         res.status(400).json({error: 'Paramètres invalides'});
         return;
       }
@@ -312,7 +410,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/scan', async (req: Request, res: Response) => {
+  app.post('/api/scan', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const target = String(req.body?.target ?? 'sample');
       const folder = target === 'uploads' ? UPLOADS_DIR : SAMPLE_LIB_DIR;
@@ -348,7 +446,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/favorites', async (req: Request, res: Response) => {
+  app.post('/api/favorites', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const bookId = Number(req.body?.bookId);
       const chapterId = Number(req.body?.chapterId ?? 0);
@@ -373,7 +471,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/favorites/:id', async (req: Request, res: Response) => {
+  app.delete('/api/favorites/:id', requireMutationAccess, async (req: Request, res: Response) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -395,7 +493,7 @@ async function startServer() {
   });
 
   // Maintenance SQLite
-  app.post('/api/maintenance/integrity', async (_req: Request, res: Response) => {
+  app.post('/api/maintenance/integrity', requireMutationAccess, async (_req: Request, res: Response) => {
     try {
       res.json(await runCli(['integrity']));
     } catch (err) {
@@ -403,7 +501,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/maintenance/rebuild-fts', async (_req: Request, res: Response) => {
+  app.post('/api/maintenance/rebuild-fts', requireMutationAccess, async (_req: Request, res: Response) => {
     try {
       res.json(await runCli(['rebuild-fts']));
     } catch (err) {
@@ -432,7 +530,7 @@ async function startServer() {
   app.get('/api/project/file', (req: Request, res: Response) => {
     try {
       const rel = String(req.query.path ?? '');
-      if (!rel || rel.includes('..') || path.isAbsolute(rel)) {
+      if (!rel || rel.includes('..') || rel.includes('\0') || path.isAbsolute(rel)) {
         res.status(400).json({error: 'Chemin refusé'});
         return;
       }
@@ -441,7 +539,13 @@ async function startServer() {
         res.status(404).json({error: 'Fichier introuvable'});
         return;
       }
-      res.json({path: rel, content: fs.readFileSync(target, 'utf-8')});
+      const realRoot = fs.realpathSync(PROJECT_ROOT);
+      const realTarget = fs.realpathSync(target);
+      if (!realTarget.startsWith(realRoot + path.sep)) {
+        res.status(403).json({error: 'Chemin refusé'});
+        return;
+      }
+      res.json({path: rel, content: fs.readFileSync(realTarget, 'utf-8')});
     } catch (err) {
       res.status(500).json({error: err instanceof Error ? err.message : 'Erreur lecture fichier'});
     }
@@ -513,7 +617,7 @@ async function startServer() {
   });
 
   // Exécution réelle des tests unitaires Python
-  app.post('/api/tests/run', async (_req: Request, res: Response) => {
+  app.post('/api/tests/run', requireMutationAccess, async (_req: Request, res: Response) => {
     const start = Date.now();
     try {
       const {stdout, stderr} = await execFileAsync(
@@ -556,8 +660,13 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`EPUB Explorer studio actif sur http://localhost:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`EPUB Explorer studio actif sur http://${HOST}:${PORT}`);
+    if (!isLoopbackBind(HOST) && !IS_CLOUD_RUN && !API_TOKEN) {
+      console.warn(
+        'Attention : serveur exposé hors loopback sans EPUB_EXPLORER_API_TOKEN ; les routes de modification sont bloquées.',
+      );
+    }
   });
 }
 

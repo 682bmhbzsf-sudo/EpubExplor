@@ -26,6 +26,7 @@ epub-explorer
 
 ## Contenu vérifié
 
-- 9 suites `unittest` réussies (0 erreur) couvrant l’extraction EPUB 2/3, la sécurité archive/DRM, l’indexation incrémentale, FTS5 exact/sans accents/booléen, les doublons, les volumes déconnectés, les favoris, la position de lecture et les sauvegardes.
-- Aucun appel réseau, aucune télémétrie, aucun modèle téléchargé automatiquement.
+- 14 suites `unittest` réussies (0 erreur) couvrant l’extraction EPUB 2/3, la sécurité archive/DRM, l’indexation incrémentale, la préservation lors des scans partiels/échoués/tronqués, l’échappement `LIKE`, FTS5 exact/sans accents/booléen, les doublons, les volumes déconnectés, les favoris, la position de lecture réelle, le rendu lecteur (CSS/SVG/fixed-layout), le TTS, les sauvegardes pré-migration et la restauration vérifiée.
+- Serveur Express local écoutant sur `127.0.0.1` par défaut (avec protection d’origine et jeton `EPUB_EXPLORER_API_TOKEN` optionnel pour tout accès réseau).
+- Aucun appel réseau requis pour le cœur desktop, aucune télémétrie, aucun modèle téléchargé automatiquement.
 - La recherche sémantique reste volontairement reportée après la V1 (interface abstraite préparée uniquement).

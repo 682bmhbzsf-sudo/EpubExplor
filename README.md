@@ -10,7 +10,7 @@
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#architecture)
-[![Tests](https://img.shields.io/badge/unittest-9%2F9%20OK-2E7D32?style=flat-square)](#tests-automatisés)
+[![Tests](https://img.shields.io/badge/unittest-14%2F14%20OK-2E7D32?style=flat-square)](#tests-automatisés)
 [![Local](https://img.shields.io/badge/100%25-Local%20%26%20Hors%20ligne-334155?style=flat-square)](#sécurité-et-confidentialité)
 
 [Installation](#installation) •
@@ -139,13 +139,14 @@ epub-explorer-cli --db ~/.local/share/epub-explorer/library.db search --query "b
 ## Fonctionnalités V1
 
 - **Détection des disques Linux** : volumes internes et externes (`/proc/mounts`, `lsblk`), détection des volumes déconnectés sans suppression des données.
-- **Parcours récursif résilient** : gestion `.epub` / `.EPUB`, chemins avec espaces et accents, exclusions configurables, protection anti-boucles sur les liens symboliques, gestion des erreurs de permissions, pause/reprise/annulation.
+- **Parcours récursif résilient** : gestion `.epub` / `.EPUB`, chemins avec espaces et accents, exclusions configurables, protection anti-boucles sur les liens symboliques, gestion des erreurs de permissions, pause/reprise/annulation. Distinction explicite entre scan `completed`, `partial` (livres des dossiers inaccessibles préservés), `failed` (racine inaccessible) et `cancelled`.
 - **Extraction EPUB 2 & 3** : titre, auteur(s), éditeur, langue, date, ISBN, table des matières (NAV / NCX), chapitres strictement ordonnés selon le *spine*, nombre de mots.
-- **Indexation incrémentale SHA-256** : nouveaux, inchangés (cache `size` + `mtime`), modifiés, déplacés (mise à jour en place sans doublon), doublons (table `locations`), absents signalés sans suppression automatique.
+- **Indexation incrémentale SHA-256** : nouveaux, inchangés (cache `size` + `mtime`), modifiés, déplacés (mise à jour en place sans doublon), doublons (table `locations`), absents signalés uniquement après parcours complet du dossier parent (échappement des jokers `LIKE` `%`/`_`).
 - **Moteur SQLite FTS5** : `unicode61 remove_diacritics 2`, classement BM25, modes *Tous les mots*, *Expression exacte*, *Au moins un mot*, *Booléen (`AND`/`OR`/`NOT`)*, filtres auteur/titre/langue/livre, pagination, extraits surlignés.
-- **Lecteur EPUB intégré sécurisé** : table des matières, précédent/suivant, thèmes *Papier* / *Sépia* / *Sombre*, taille de police, plein écran, recherche dans le chapitre, sauvegarde de la position de lecture.
+- **Lecteur EPUB intégré sécurisé** : table des matières, précédent/suivant, thèmes *Papier* / *Sépia* / *Sombre*, taille de police, plein écran, recherche dans le chapitre, mode *Auto / Original / Texte adapté*, schéma local `epub://`, sauvegarde et reprise de la progression réelle de lecture (sans écrasement à `0.0` ni constante `0.1`).
+- **Lecture audio & suivi synchronisé** : sur l’application desktop Debian 13, synthèse **100 % locale hors ligne** (Piper `.onnx`, Speech Dispatcher, eSpeak NG) ; dans l’atelier web, Web Speech API du navigateur avec distinction claire entre voix *Locale · hors ligne* et *Réseau · peut nécessiter Internet*.
 - **Favoris & Historique** : passages sauvegardés avec saut direct au chapitre source, reprise de lecture persistée.
-- **Maintenance** : contrôle `PRAGMA integrity_check`, reconstruction complète de l’index FTS5, sauvegarde cohérente en ligne.
+- **Maintenance** : contrôle `PRAGMA integrity_check`, reconstruction complète de l’index FTS5, sauvegarde cohérente atomique (avec sauvegarde automatique vérifiée avant toute migration de schéma) et restauration vérifiée (`epub-explorer-cli restore`).
 - **Recherche sémantique (préparation future)** : contrat abstrait `SemanticSearchBackend` et `DisabledSemanticSearchBackend` prêts pour une version ultérieure (aucun modèle téléchargé en V1).
 
 ---
@@ -166,7 +167,7 @@ cd epub_explorer_v1
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-Couverture actuelle : **9 suites / 9 OK** couvrant la détection `.epub`/`.EPUB`, les chemins accentués, les métadonnées et l’ordre *spine*, les EPUB corrompus / *path traversal* / DRM, les doublons, le cycle incrémental complet (nouveau, inchangé, déplacé, modifié, absent), la recherche exacte / sans accents / booléenne, la position de lecture & favoris, les volumes déconnectés, le lecteur sanitisé, l’intégrité SQLite, la sauvegarde et le module sémantique désactivé.
+Couverture actuelle : **14 suites / 14 OK** couvrant la détection `.epub`/`.EPUB`, les chemins accentués, les métadonnées et l’ordre *spine*, les EPUB corrompus / *path traversal* / DRM, les doublons, le cycle incrémental complet (nouveau, inchangé, déplacé, modifié, absent), les scans partiels/échoués/tronqués et dossiers inaccessibles, l’échappement des caractères `LIKE` (`%`/`_`), la recherche exacte / sans accents / booléenne, la position de lecture & favoris, les volumes déconnectés, le lecteur sanitisé (CSS, SVG, pages fixes, texte inline), le TTS et découpage de phrases, l’intégrité SQLite, la sauvegarde pré-migration v1→v2, la restauration vérifiée et le module sémantique désactivé.
 
 ---
 

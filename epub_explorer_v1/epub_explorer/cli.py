@@ -109,6 +109,9 @@ def main(argv: list[str] | None = None) -> int:
     p_backup = sub.add_parser("backup")
     p_backup.add_argument("--dest", required=True)
 
+    p_restore = sub.add_parser("restore")
+    p_restore.add_argument("--source", required=True)
+
     args = parser.parse_args(argv)
 
     if args.cmd == "volumes":
@@ -272,6 +275,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "backup":
             dest = db.backup_to(args.dest)
             _emit({"backup_path": str(dest)})
+        elif args.cmd == "restore":
+            safety = db.restore_from(args.source)
+            _emit({"ok": True, "safety_backup": str(safety)})
     finally:
         db.close()
     return 0

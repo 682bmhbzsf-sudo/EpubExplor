@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from .models import ChapterData, ExtractedBook, ScanError
 
 SCHEMA_VERSION = 2
+_REQUIRED_TABLES = {"books", "locations", "chapters", "schema_migrations"}
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_under_any_dir(file_path: str, dirs: Set[str]) -> bool:
+    norm = os.path.normpath(os.path.abspath(file_path))
+    for d in dirs:
+        nd = os.path.normpath(os.path.abspath(d))
+        if norm == nd or norm.startswith(nd + os.sep):
+            return True
+    return False
 
 
 def utc_now_iso() -> str:
@@ -24,6 +40,8 @@ class DatabaseManager:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path).expanduser()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self.last_migration_backup: Optional[Path] = None
         self._conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._configure_connection()
@@ -31,6 +49,7 @@ class DatabaseManager:
 
     def _configure_connection(self) -> None:
         self._conn.execute("PRAGMA foreign_keys = ON;")
+        self._conn.execute("PRAGMA busy_timeout = 30000;")
         try:
             self._conn.execute("PRAGMA journal_mode = WAL;")
         except sqlite3.OperationalError:
@@ -40,47 +59,77 @@ class DatabaseManager:
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        try:
-            yield self._conn
-            self._conn.commit()
-        except Exception:
-            self._conn.rollback()
-            raise
+        with self._lock:
+            try:
+                yield self._conn
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     @property
     def connection(self) -> sqlite3.Connection:
         return self._conn
 
     def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.commit()
+            except Exception:
+                pass
+            self._conn.close()
+
+    def _get_current_schema_version(self) -> int:
+        with self._lock:
+            table_row = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations';"
+            ).fetchone()
+            if table_row is None:
+                return 0
+            val = self._conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0]
+            return int(val or 0)
+
+    def _backup_before_migration(self, from_version: int, to_version: int) -> Path:
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        backup_dir = self.db_path.parent / "backups"
+        dest = backup_dir / f"{self.db_path.stem}.pre-v{from_version}-to-v{to_version}-{ts}.db"
         try:
-            self._conn.commit()
-        except Exception:
-            pass
-        self._conn.close()
+            verified = self.backup_to(dest)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Échec de la sauvegarde préalable avant migration v{from_version} -> v{to_version} : {exc}"
+            ) from exc
+        self.last_migration_backup = verified
+        return verified
 
     def initialize_schema(self) -> None:
-        with self.transaction() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS schema_migrations (
-                    version INTEGER PRIMARY KEY,
-                    applied_at TEXT NOT NULL
-                );
-                """
-            )
-            current = conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0] or 0
-            if current < 1:
-                self._apply_v1_schema(conn)
+        with self._lock:
+            current = self._get_current_schema_version()
+            if 0 < current < SCHEMA_VERSION and self.db_path.exists() and self.db_path.stat().st_size > 0:
+                self._backup_before_migration(current, SCHEMA_VERSION)
+
+            with self.transaction() as conn:
                 conn.execute(
-                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
-                    (1, utc_now_iso()),
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version INTEGER PRIMARY KEY,
+                        applied_at TEXT NOT NULL
+                    );
+                    """
                 )
-            if current < 2:
-                self._apply_v2_schema(conn)
-                conn.execute(
-                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
-                    (2, utc_now_iso()),
-                )
+                current = conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()[0] or 0
+                if current < 1:
+                    self._apply_v1_schema(conn)
+                    conn.execute(
+                        "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
+                        (1, utc_now_iso()),
+                    )
+                if current < 2:
+                    self._apply_v2_schema(conn)
+                    conn.execute(
+                        "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?);",
+                        (2, utc_now_iso()),
+                    )
 
     def _apply_v2_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
@@ -375,26 +424,65 @@ class DatabaseManager:
             )
             conn.execute("UPDATE books SET status = 'indexed' WHERE id = ?;", (book_id,))
 
-    def mark_missing_locations_in_root(self, root_dir: str, seen_paths: set[str]) -> int:
-        """Marque les emplacements absents sous root_dir sans jamais supprimer les données."""
-        prefix = root_dir.rstrip("/") + "/"
-        rows = self._conn.execute(
-            "SELECT id, book_id, file_path FROM locations WHERE file_path LIKE ? OR file_path = ?;",
-            (prefix + "%", root_dir),
-        ).fetchall()
-        missing = 0
-        with self.transaction() as conn:
-            for row in rows:
-                fp = row["file_path"]
-                if fp not in seen_paths:
-                    conn.execute("UPDATE locations SET status = 'missing' WHERE id = ?;", (row["id"],))
-                    missing += 1
+    def count_locations_in_root(self, root_dir: str, seen_paths: Optional[set[str]] = None) -> int:
+        norm_root = os.path.normpath(os.path.abspath(root_dir))
+        prefix = norm_root.rstrip("/") + "/"
+        like_pattern = _escape_like(prefix) + "%"
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT file_path FROM locations WHERE file_path LIKE ? ESCAPE '\\' OR file_path = ?;",
+                (like_pattern, norm_root),
+            ).fetchall()
+        seen_norm = {os.path.normpath(os.path.abspath(p)) for p in (seen_paths or set())}
+        return sum(1 for r in rows if os.path.normpath(os.path.abspath(r["file_path"])) not in seen_norm)
+
+    def mark_missing_locations_in_root(
+        self,
+        root_dir: str,
+        seen_paths: set[str],
+        excluded_dirs: Optional[Set[str]] = None,
+        return_preserved: bool = False,
+    ) -> Union[int, Tuple[int, int]]:
+        """
+        Marque les emplacements absents sous root_dir sans jamais supprimer les données.
+        Ignore strictement tout emplacement inclus dans `excluded_dirs` (dossiers ou fichiers
+        inaccessibles pendant le parcours) ainsi que les volumes hors ligne.
+        """
+        norm_root = os.path.normpath(os.path.abspath(root_dir))
+        prefix = norm_root.rstrip("/") + "/"
+        like_pattern = _escape_like(prefix) + "%"
+        seen_norm = {os.path.normpath(os.path.abspath(p)) for p in seen_paths}
+        excluded_norm = {os.path.normpath(os.path.abspath(d)) for d in (excluded_dirs or set())}
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, book_id, file_path, status FROM locations WHERE file_path LIKE ? ESCAPE '\\' OR file_path = ?;",
+                (like_pattern, norm_root),
+            ).fetchall()
+            missing = 0
+            preserved = 0
+            with self.transaction() as conn:
+                for row in rows:
+                    fp = os.path.normpath(os.path.abspath(row["file_path"]))
+                    if fp in seen_norm:
+                        continue
+                    if row["status"] == "volume_offline":
+                        preserved += 1
+                        continue
+                    if excluded_norm and _is_under_any_dir(fp, excluded_norm):
+                        preserved += 1
+                        continue
+                    if row["status"] != "missing":
+                        conn.execute("UPDATE locations SET status = 'missing' WHERE id = ?;", (row["id"],))
+                        missing += 1
                     remaining = conn.execute(
                         "SELECT COUNT(*) FROM locations WHERE book_id = ? AND status = 'available';",
                         (row["book_id"],),
                     ).fetchone()[0]
                     if remaining == 0:
                         conn.execute("UPDATE books SET status = 'missing' WHERE id = ?;", (row["book_id"],))
+        if return_preserved:
+            return missing, preserved
         return missing
 
     def mark_volume_disconnected(self, volume_id: str) -> int:
@@ -688,21 +776,83 @@ class DatabaseManager:
             return len(rows)
 
     def check_integrity(self) -> Tuple[bool, str]:
-        row = self._conn.execute("PRAGMA integrity_check;").fetchone()
+        with self._lock:
+            row = self._conn.execute("PRAGMA integrity_check;").fetchone()
         result = str(row[0]) if row else "erreur inconnue"
         return result.lower() == "ok", result
 
     def backup_to(self, target_path: str | Path) -> Path:
-        dest = Path(target_path).expanduser()
+        dest = Path(target_path).expanduser().resolve()
         dest.parent.mkdir(parents=True, exist_ok=True)
-        # Utilise l'API de sauvegarde en ligne SQLite pour cohérence même en mode WAL
-        with sqlite3.connect(str(dest)) as backup_conn:
-            self._conn.backup(backup_conn)
+        tmp_dest = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
+        with self._lock:
+            try:
+                self._conn.commit()
+                # API de sauvegarde en ligne SQLite : cohérente même en mode WAL
+                backup_conn = sqlite3.connect(str(tmp_dest), timeout=30.0)
+                try:
+                    self._conn.backup(backup_conn)
+                    check = backup_conn.execute("PRAGMA integrity_check;").fetchone()
+                    result = str(check[0]) if check else "erreur inconnue"
+                    if result.lower() != "ok":
+                        raise RuntimeError(f"Intégrité de la sauvegarde invalide : {result}")
+                finally:
+                    backup_conn.close()
+                os.replace(tmp_dest, dest)
+            except Exception:
+                for suffix in ("", "-wal", "-shm"):
+                    Path(f"{tmp_dest}{suffix}").unlink(missing_ok=True)
+                raise
+            finally:
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{tmp_dest}{suffix}").unlink(missing_ok=True)
         return dest
 
+    def restore_from(self, backup_path: str | Path) -> Path:
+        """
+        Restaure la base depuis une sauvegarde SQLite vérifiée sans risque de corruption :
+        1) vérifie l'intégrité et les tables requises de la sauvegarde source ;
+        2) crée une sauvegarde de sécurité de la base courante ;
+        3) restaure via l'API SQLite en ligne (`backup`), compatible WAL ;
+        4) réapplique les migrations éventuelles et revérifie l'intégrité finale.
+        Retourne le chemin de la sauvegarde de sécurité créée avant restauration.
+        """
+        src = Path(backup_path).expanduser().resolve()
+        if not src.exists() or not src.is_file():
+            raise FileNotFoundError(f"Sauvegarde introuvable : {src}")
+        if src == self.db_path.resolve():
+            raise ValueError("Impossible de restaurer la base depuis elle-même.")
+
+        with self._lock:
+            src_conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30.0)
+            try:
+                check = src_conn.execute("PRAGMA integrity_check;").fetchone()
+                result = str(check[0]) if check else "erreur inconnue"
+                if result.lower() != "ok":
+                    raise RuntimeError(f"Sauvegarde source corrompue : {result}")
+                tables = {
+                    str(r[0])
+                    for r in src_conn.execute("SELECT name FROM sqlite_master WHERE type = 'table';").fetchall()
+                }
+                missing = _REQUIRED_TABLES - tables
+                if missing:
+                    raise RuntimeError(f"Tables requises absentes dans la sauvegarde : {sorted(missing)}")
+
+                ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                safety_path = self.db_path.parent / "backups" / f"{self.db_path.stem}.pre-restore-{ts}.db"
+                safety_backup = self.backup_to(safety_path)
+
+                self._conn.commit()
+                src_conn.backup(self._conn)
+            finally:
+                src_conn.close()
+
+            self._configure_connection()
+            self.initialize_schema()
+            ok, msg = self.check_integrity()
+            if not ok:
+                raise RuntimeError(f"Intégrité invalide après restauration : {msg}")
+            return safety_backup
+
     def copy_snapshot(self, target_path: str | Path) -> Path:
-        self._conn.commit()
-        dest = Path(target_path).expanduser()
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(self.db_path, dest)
-        return dest
+        return self.backup_to(target_path)

@@ -10,7 +10,7 @@
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#fonctionnalités-v1)
-[![Tests](https://img.shields.io/badge/unittest-9%2F9%20OK-2E7D32?style=flat-square)](#tests-automatisés)
+[![Tests](https://img.shields.io/badge/unittest-14%2F14%20OK-2E7D32?style=flat-square)](#tests-automatisés)
 
 </div>
 
@@ -121,13 +121,13 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer
 ## Fonctionnalités V1
 
 - Détection des volumes internes/externes sous Linux (`/proc/mounts` + `lsblk`).
-- Parcours récursif résilient (espaces, accents, exclusions, protection contre les boucles de liens symboliques et erreurs de permissions, pause/reprise).
+- Parcours récursif résilient (espaces, accents, exclusions, protection contre les boucles de liens symboliques et erreurs de permissions, pause/reprise, statuts `completed`/`partial`/`failed`/`cancelled` préservant les livres des dossiers inaccessibles).
 - Extraction EPUB 2 et EPUB 3 (métadonnées, table des matières, chapitres ordonnés selon le *spine*, protection ZIP-bomb, *path traversal* et refus des DRM).
-- Base SQLite persistante en mode WAL (`books`, `locations`, `chapters`, `favorites`, `reading_history`, `scan_history`, `schema_migrations`, `chapters_fts`).
-- Indexation incrémentale via SHA-256 (nouveau, inchangé, modifié, déplacé, doublon, absent).
+- Base SQLite persistante en mode WAL (`books`, `locations`, `chapters`, `favorites`, `reading_history`, `scan_history`, `scan_errors`, `schema_migrations`, `chapters_fts`), verrou `RLock`, `busy_timeout = 30s`, sauvegarde pré-migration automatique.
+- Indexation incrémentale via SHA-256 (nouveau, inchangé, modifié, déplacé, doublon, absent uniquement sur parcours réussi du dossier parent).
 - Moteur de recherche FTS5 (`unicode61 remove_diacritics 2`, classement BM25, modes tous les mots / expression exacte / au moins un mot / booléen `AND`/`OR`/`NOT`, pagination, extraits surlignés).
-- Lecteur EPUB intégré sandboxé (JavaScript désactivé, réseau bloqué, ressources locales embarquées, table des matières, taille du texte, thèmes, plein écran, persistance de la position de lecture).
-- Sauvegarde en ligne SQLite et contrôle d’intégrité.
+- Lecteur EPUB intégré sandboxé (JavaScript désactivé, réseau bloqué, schéma local `epub://`, mode Auto/Original/Texte adapté, table des matières, taille du texte, thèmes, plein écran, persistance de la progression réelle de lecture et lecture audio locale hors ligne Piper / Speech Dispatcher / eSpeak NG).
+- Sauvegarde en ligne SQLite atomique (`PRAGMA integrity_check`) et restauration vérifiée (`epub-explorer-cli restore`).
 
 ## Fonctionnalités reportées après la V1
 

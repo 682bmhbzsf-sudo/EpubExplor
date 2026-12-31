@@ -110,6 +110,8 @@ export const api = {
       moved_count: number;
       duplicate_count: number;
       missing_count: number;
+      preserved_count?: number;
+      failed_dirs_count?: number;
       error_count: number;
       status: string;
       error_details?: ScanErrorEntry[];

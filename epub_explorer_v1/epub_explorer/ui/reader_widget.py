@@ -16,7 +16,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QSize, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QResizeEvent, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
@@ -259,6 +259,17 @@ class ReaderWidget(QWidget):
         self._active_sentence_index: int = 0
         self._auto_advance_tts: bool = False
 
+        # Persistance de la position de lecture réelle (scroll / phrase TTS)
+        self._current_chapter_id: Optional[int] = None
+        self._current_position: float = 0.0
+        self._pending_restore_position: Optional[float] = None
+        self._suppress_position_save: bool = False
+        self._last_saved_position_key: Optional[Tuple[int, int, int]] = None
+        self._position_save_timer = QTimer(self)
+        self._position_save_timer.setSingleShot(True)
+        self._position_save_timer.setInterval(600)
+        self._position_save_timer.timeout.connect(self._flush_reading_position)
+
         self._tts_sentence_sig.connect(self._on_tts_sentence)
         self._tts_state_sig.connect(self._on_tts_state)
         self._tts_finished_sig.connect(self._on_tts_finished)
@@ -451,6 +462,8 @@ class ReaderWidget(QWidget):
 
             page = _SandboxedEpubPage(self._profile, self.web_view)
             page.chapter_link_clicked.connect(self._sync_toc_from_href)
+            if hasattr(page, "scrollPositionChanged"):
+                page.scrollPositionChanged.connect(self._on_web_scroll_changed)
             settings = page.settings()
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
             settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
@@ -464,6 +477,7 @@ class ReaderWidget(QWidget):
             self.web_view = None
             self.text_browser = QTextBrowser()
             self.text_browser.setOpenExternalLinks(False)
+            self.text_browser.verticalScrollBar().valueChanged.connect(self._on_text_scroll_changed)
             self.reader_splitter.addWidget(self.text_browser)
 
         # Panneau interactif de suivi phrase par phrase (clic sur une phrase = reprise exacte)
@@ -646,8 +660,15 @@ class ReaderWidget(QWidget):
         # 2) Surligner et défiler automatiquement DANS le vrai rendu EPUB (sans JavaScript !)
         self._highlight_sentence_in_view(sentence.text)
 
+        # 3) Mettre à jour la progression réelle depuis l'index de phrase lu
+        if len(self._sentences) > 1:
+            self._current_position = max(0.0, min(1.0, idx / float(len(self._sentences) - 1)))
+        else:
+            self._current_position = 0.0
+        self._schedule_position_save()
+
         self.status_label.setText(
-            f"Lecture audio · Phrase {idx + 1} / {len(self._sentences)} — {sentence.text[:90]}"
+            f"Lecture audio locale (hors ligne) · Phrase {idx + 1} / {len(self._sentences)} — {sentence.text[:90]}"
         )
 
     def _highlight_sentence_in_view(self, sentence_text: str) -> None:
@@ -704,13 +725,93 @@ class ReaderWidget(QWidget):
     def _on_tts_error(self, message: str) -> None:
         self.status_label.setText(f"Lecture audio indisponible : {message}")
 
+    # ── Persistance réelle de la position de lecture ──────────────────────────
+
+    def _schedule_position_save(self) -> None:
+        if self._suppress_position_save or self._book_id is None or self._current_chapter_id is None:
+            return
+        self._position_save_timer.start()
+
+    def _flush_reading_position(self, force: bool = False) -> None:
+        if self._book_id is None or self._current_chapter_id is None:
+            return
+        pos = max(0.0, min(1.0, float(self._current_position)))
+        key = (int(self._book_id), int(self._current_chapter_id), int(round(pos * 1000)))
+        if not force and key == self._last_saved_position_key:
+            return
+        try:
+            self.db.record_reading_position(self._book_id, self._current_chapter_id, pos)
+            self._last_saved_position_key = key
+        except Exception:
+            pass
+
+    def _on_web_scroll_changed(self, position: object) -> None:
+        if self._suppress_position_save or self.web_view is None:
+            return
+        page = self.web_view.page()
+        if page is None or not hasattr(page, "contentsSize"):
+            return
+        try:
+            y = float(position.y())  # type: ignore[attr-defined]
+            contents_h = float(page.contentsSize().height())
+            view_h = float(max(1, self.web_view.height()))
+            max_scroll = max(0.0, contents_h - view_h)
+            if max_scroll > 1.0:
+                self._current_position = max(0.0, min(1.0, y / max_scroll))
+                self._schedule_position_save()
+        except Exception:
+            pass
+
+    def _on_text_scroll_changed(self, value: int) -> None:
+        if self._suppress_position_save or self.text_browser is None:
+            return
+        bar = self.text_browser.verticalScrollBar()
+        if bar is None:
+            return
+        max_val = int(bar.maximum())
+        if max_val > 0:
+            self._current_position = max(0.0, min(1.0, float(value) / float(max_val)))
+            self._schedule_position_save()
+
+    def _apply_pending_restore_position(self) -> None:
+        pos = self._pending_restore_position
+        self._pending_restore_position = None
+        if pos is None or pos <= 0.0:
+            self._suppress_position_save = False
+            return
+        ratio = max(0.0, min(1.0, float(pos)))
+        self._current_position = ratio
+        try:
+            if self._sentences:
+                target_idx = int(round(ratio * max(0, len(self._sentences) - 1)))
+                target_idx = max(0, min(len(self._sentences) - 1, target_idx))
+                self._active_sentence_index = target_idx
+                self.sentence_list.blockSignals(True)
+                self.sentence_list.setCurrentRow(target_idx)
+                item = self.sentence_list.item(target_idx)
+                if item is not None:
+                    self.sentence_list.scrollToItem(item, QListWidget.ScrollHint.PositionAtCenter)
+                self.sentence_list.blockSignals(False)
+
+            if self.text_browser is not None:
+                bar = self.text_browser.verticalScrollBar()
+                if bar is not None and bar.maximum() > 0:
+                    bar.setValue(int(round(ratio * bar.maximum())))
+            elif self.web_view is not None and self._sentences:
+                # Sans JavaScript, Chromium findText permet de se repositionner sur la phrase sauvegardée
+                self._highlight_sentence_in_view(self._sentences[self._active_sentence_index].text)
+        finally:
+            self._suppress_position_save = False
+
     # ── Cycle de vie & rendu EPUB ─────────────────────────────────────────────
 
     def closeEvent(self, event: object) -> None:
+        self._flush_reading_position(force=True)
         self._tts_stop()
         super().closeEvent(event)  # type: ignore[arg-type]
 
     def hideEvent(self, event: object) -> None:
+        self._flush_reading_position(force=True)
         super().hideEvent(event)  # type: ignore[arg-type]
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # type: ignore[override]
@@ -724,6 +825,7 @@ class ReaderWidget(QWidget):
         chapter_id: Optional[int] = None,
         highlight_query: str = "",
     ) -> None:
+        self._flush_reading_position(force=True)
         self._tts_stop()
         book = self.db.get_book_by_id(book_id)
         if not book:
@@ -749,23 +851,33 @@ class ReaderWidget(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, ch["id"])
             self.toc_list.addItem(item)
 
+        saved = self.db.get_reading_position(book_id)
         target_index = 0
         if chapter_id is not None:
             for idx, ch in enumerate(self._chapters):
                 if int(ch["id"]) == int(chapter_id):
                     target_index = idx
                     break
-        else:
-            saved = self.db.get_reading_position(book_id)
-            if saved and saved.get("chapter_id"):
-                for idx, ch in enumerate(self._chapters):
-                    if int(ch["id"]) == int(saved["chapter_id"]):
-                        target_index = idx
-                        break
+        elif saved and saved.get("chapter_id"):
+            for idx, ch in enumerate(self._chapters):
+                if int(ch["id"]) == int(saved["chapter_id"]):
+                    target_index = idx
+                    break
 
         self._active_chapter_index = target_index
         if self._chapters:
+            target_ch_id = int(self._chapters[target_index]["id"])
             self.toc_list.setCurrentRow(target_index)
+            if saved and saved.get("chapter_id") and int(saved["chapter_id"]) == target_ch_id:
+                saved_ratio = max(0.0, min(1.0, float(saved.get("reading_position") or 0.0)))
+                self._current_position = saved_ratio
+                self._pending_restore_position = saved_ratio if saved_ratio > 0.0 else None
+            else:
+                self._current_position = 0.0
+                self._pending_restore_position = None
+        else:
+            self._current_position = 0.0
+            self._pending_restore_position = None
         self.toc_list.blockSignals(False)
         self._render_active_chapter()
 
@@ -775,7 +887,16 @@ class ReaderWidget(QWidget):
         ch = self._chapters[self._active_chapter_index]
         chapter_id = int(ch["id"])
         source_href = str(ch["source_href"])
-        self.db.record_reading_position(self._book_id, chapter_id, 0.0)
+        self._current_chapter_id = chapter_id
+        self._suppress_position_save = self._pending_restore_position is not None
+        if self._pending_restore_position is None:
+            # Ne jamais écraser une position non nulle déjà enregistrée pour ce chapitre
+            saved = self.db.get_reading_position(self._book_id)
+            if saved and saved.get("chapter_id") and int(saved["chapter_id"]) == chapter_id:
+                self._current_position = max(0.0, min(1.0, float(saved.get("reading_position") or 0.0)))
+            else:
+                self._current_position = 0.0
+                self._flush_reading_position(force=True)
         self._load_chapter_sentences(chapter_id, source_href)
 
         if self.web_view is not None and self._scheme_handler is not None and self._epub_path:
@@ -828,6 +949,7 @@ class ReaderWidget(QWidget):
             self.web_view.setHtml(document_html, QUrl("about:blank"))
         elif self.text_browser is not None:
             self.text_browser.setHtml(document_html)
+            QTimer.singleShot(0, self._apply_pending_restore_position)
 
         self.prev_btn.setEnabled(self._active_chapter_index > 0)
         self.next_btn.setEnabled(self._active_chapter_index < len(self._chapters) - 1)
@@ -838,6 +960,7 @@ class ReaderWidget(QWidget):
 
     def _on_load_finished(self, ok: bool) -> None:
         if not ok:
+            self._suppress_position_save = False
             return
         if self._scheme_handler is not None:
             meta = self._scheme_handler.last_chapter_meta or {}
@@ -848,8 +971,12 @@ class ReaderWidget(QWidget):
             self._apply_zoom_factor()
             self._update_status_text()
         if self._auto_advance_tts:
+            self._pending_restore_position = None
+            self._suppress_position_save = False
             self._auto_advance_tts = False
             self._tts_start_at(0)
+        else:
+            self._apply_pending_restore_position()
 
     def _apply_zoom_factor(self) -> None:
         if self.web_view is None:
@@ -892,28 +1019,40 @@ class ReaderWidget(QWidget):
         else:
             mode = "Texte adapté"
         voice_count = len(self._all_voices)
-        tts_info = f" · {voice_count} voix TTS" if voice_count else " · aucune voix TTS locale"
-        self.status_label.setText(f"Moteur : {engine} · {mode} · Zoom {self._zoom_percent}%{tts_info}")
+        tts_info = f" · {voice_count} voix TTS locale(s)" if voice_count else " · aucune voix TTS locale"
+        pct = int(round(self._current_position * 100))
+        self.status_label.setText(
+            f"Moteur : {engine} · {mode} · Zoom {self._zoom_percent}% · Position {pct}%{tts_info}"
+        )
 
     def _sync_toc_from_href(self, raw_href: str) -> None:
         clean = urllib.parse.unquote(raw_href.split("#", 1)[0]).strip().lstrip("/").lower()
         for idx, ch in enumerate(self._chapters):
             if str(ch["source_href"]).lstrip("/").lower() == clean:
+                if int(ch["id"]) == self._current_chapter_id:
+                    break
+                self._flush_reading_position(force=True)
                 self._active_chapter_index = idx
+                self._current_chapter_id = int(ch["id"])
+                self._current_position = 0.0
+                self._pending_restore_position = None
                 self.toc_list.blockSignals(True)
                 self.toc_list.setCurrentRow(idx)
                 self.toc_list.blockSignals(False)
                 self._load_chapter_sentences(int(ch["id"]), str(ch["source_href"]))
-                self.db.record_reading_position(self._book_id, int(ch["id"]), 0.0)  # type: ignore[arg-type]
+                self._flush_reading_position(force=True)
                 self.prev_btn.setEnabled(idx > 0)
                 self.next_btn.setEnabled(idx < len(self._chapters) - 1)
                 break
 
     def _on_toc_selected(self, row: int) -> None:
         if 0 <= row < len(self._chapters):
+            self._flush_reading_position(force=True)
             if not self._auto_advance_tts:
                 self._tts_player.stop()
             self._active_chapter_index = row
+            self._current_position = 0.0
+            self._pending_restore_position = None
             self._highlight_query = self.search_input.text().strip()
             self._render_active_chapter()
 

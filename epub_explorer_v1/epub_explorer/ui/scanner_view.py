@@ -346,6 +346,8 @@ class ScannerView(QWidget):
 
         disc = sum(s.discovered_count for s in summaries)
         idx = sum(s.indexed_count + s.updated_count for s in summaries)
+        preserved = sum(getattr(s, "preserved_count", 0) for s in summaries)
+        statuses = {getattr(s, "status", "completed") for s in summaries}
         collected: List[ScanError] = []
         for s in summaries:
             details = getattr(s, "error_details", None) or []
@@ -362,17 +364,30 @@ class ScannerView(QWidget):
         self._last_errors = collected
         err = max(sum(s.error_count for s in summaries), len(collected))
 
+        if "failed" in statuses:
+            headline = "Scan échoué (racine inaccessible — aucun livre marqué absent)"
+        elif "cancelled" in statuses:
+            headline = "Scan annulé (aucun livre marqué absent)"
+        elif "partial" in statuses or err > 0:
+            headline = "Scan partiel (livres des dossiers inaccessibles préservés)"
+        else:
+            headline = "Terminé"
+
+        preserved_note = f", {preserved} préservé(s)" if preserved > 0 else ""
+
         if err > 0 and collected:
             self.errors_btn.setText(f"Voir les erreurs ({err})")
             self.errors_btn.setVisible(True)
             self.status_label.setText(
-                f"Terminé : {disc} détecté(s), {idx} indexé(s)/mis à jour, "
+                f"{headline} : {disc} détecté(s), {idx} indexé(s)/mis à jour{preserved_note}, "
                 f"<a href='errors' style='color:#B42318; font-weight:600; text-decoration:underline;'>"
                 f"{err} erreur(s)</a> — cliquez pour voir le fichier concerné."
             )
         else:
             self.errors_btn.setVisible(False)
-            self.status_label.setText(f"Terminé : {disc} détecté(s), {idx} indexé(s)/mis à jour, 0 erreur.")
+            self.status_label.setText(
+                f"{headline} : {disc} détecté(s), {idx} indexé(s)/mis à jour{preserved_note}, 0 erreur."
+            )
 
         self.index_updated.emit()
 

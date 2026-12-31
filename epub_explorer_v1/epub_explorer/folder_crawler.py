@@ -66,6 +66,11 @@ class FolderCrawler:
         self.follow_symlinks = follow_symlinks
         self.errors: List[str] = []
         self.error_details: List[ScanError] = []
+        self.failed_dirs: Set[str] = set()
+        self.root_accessible: bool = True
+        self.had_errors: bool = False
+        self.error_total: int = 0
+        self.errors_truncated: bool = False
 
     def _is_excluded(self, full_path: str, entry_name: str, root_path: str) -> bool:
         normalized = os.path.normpath(full_path)
@@ -107,10 +112,23 @@ class FolderCrawler:
         root_str = os.path.normpath(os.path.abspath(os.path.expanduser(str(root_dir))))
         self.errors = []
         self.error_details = []
+        self.failed_dirs = set()
+        self.root_accessible = True
+        self.had_errors = False
+        self.error_total = 0
+        self.errors_truncated = False
 
-        if not os.path.isdir(root_str):
+        try:
+            root_is_dir = os.path.isdir(root_str)
+        except OSError as exc:
+            self.root_accessible = False
+            self._record_error(root_str, f"Dossier racine inaccessible : {exc}", failed_path=root_str)
+            return
+
+        if not root_is_dir:
+            self.root_accessible = False
             msg = f"Dossier inaccessible ou introuvable : {root_str}"
-            self._record_error(root_str, msg)
+            self._record_error(root_str, msg, failed_path=root_str)
             return
 
         visited_dirs: Set[tuple[int, int]] = set()
@@ -126,7 +144,9 @@ class FolderCrawler:
             try:
                 dir_stat = os.stat(current, follow_symlinks=self.follow_symlinks)
             except OSError as exc:
-                self._record_error(current, f"Impossible de lire le dossier : {exc}")
+                if current == root_str:
+                    self.root_accessible = False
+                self._record_error(current, f"Impossible de lire le dossier : {exc}", failed_path=current)
                 continue
 
             dir_key = (dir_stat.st_dev, dir_stat.st_ino)
@@ -140,7 +160,7 @@ class FolderCrawler:
                     for entry in entries:
                         if controller and not controller.checkpoint():
                             return
-                        entry_path = entry.path
+                        entry_path = os.path.normpath(entry.path)
                         try:
                             if entry.is_symlink() and not self.follow_symlinks:
                                 # Éviter les boucles dues aux liens symboliques
@@ -153,7 +173,7 @@ class FolderCrawler:
                                 if is_epub_extension(entry.name):
                                     st = entry.stat(follow_symlinks=self.follow_symlinks)
                                     discovered = DiscoveredFile(
-                                        path=os.path.normpath(entry_path),
+                                        path=entry_path,
                                         volume_id=volume_id,
                                         size=int(st.st_size),
                                         mtime=float(st.st_mtime),
@@ -163,20 +183,30 @@ class FolderCrawler:
                                         on_discovered(discovered, discovered_count)
                                     yield discovered
                         except PermissionError as exc:
-                            self._record_error(entry_path, f"Permission refusée : {exc}")
+                            self._record_error(entry_path, f"Permission refusée : {exc}", failed_path=entry_path)
                         except OSError as exc:
-                            self._record_error(entry_path, f"Erreur d'accès : {exc}")
+                            self._record_error(entry_path, f"Erreur d'accès : {exc}", failed_path=entry_path)
                     # Ordre stable alphabétique
                     subdirs.sort(reverse=True)
                     stack.extend(subdirs)
             except PermissionError as exc:
-                self._record_error(current, f"Permission refusée : {exc}")
+                if current == root_str:
+                    self.root_accessible = False
+                self._record_error(current, f"Permission refusée : {exc}", failed_path=current)
             except OSError as exc:
-                self._record_error(current, f"Impossible de parcourir le dossier : {exc}")
+                if current == root_str:
+                    self.root_accessible = False
+                self._record_error(current, f"Impossible de parcourir le dossier : {exc}", failed_path=current)
 
-    def _record_error(self, file_path: str, message: str) -> None:
+    def _record_error(self, file_path: str, message: str, failed_path: Optional[str] = None) -> None:
+        self.had_errors = True
+        self.error_total += 1
+        if failed_path:
+            self.failed_dirs.add(os.path.normpath(os.path.abspath(failed_path)))
         formatted = f"{file_path} : {message}"
         logger.warning(formatted)
         if len(self.errors) < 500:
             self.errors.append(formatted)
             self.error_details.append(ScanError(file_path=file_path, message=message, stage="crawling"))
+        else:
+            self.errors_truncated = True
