@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from .. import __version__
 from ..config import AppConfig, ConfigManager
 from ..database import DatabaseManager
 from .favorites_view import FavoritesView
 from .history_view import HistoryView
+from .icons import app_icon, icon
 from .library_view import LibraryView
 from .reader_widget import ReaderWidget
 from .scanner_view import ScannerView
 from .search_view import SearchView
 from .settings_view import SettingsView
+from .theme import ACCENT, ICON_MUTED
 from .workspace_view import PANE_LIBRARY, PANE_READER, PANE_RESULTS, WorkspaceView
 
 # Entrées de navigation → (page du QStackedWidget, zone de l'espace de travail à mettre en avant)
@@ -34,6 +39,7 @@ NAV_LABELS = [
     "Historique",
     "Paramètres",
 ]
+NAV_ICONS = ["search", "library", "drive", "book-open", "star", "history", "settings"]
 NAV_ROW_SEARCH, NAV_ROW_LIBRARY, NAV_ROW_SCANNER, NAV_ROW_READER, NAV_ROW_FAVORITES, NAV_ROW_HISTORY, NAV_ROW_SETTINGS = range(7)
 _WORKSPACE_PANE_FOR_ROW = {NAV_ROW_SEARCH: PANE_RESULTS, NAV_ROW_LIBRARY: PANE_LIBRARY, NAV_ROW_READER: PANE_READER}
 
@@ -55,21 +61,42 @@ class MainWindow(QMainWindow):
         # Barre latérale
         self.sidebar = QWidget()
         self.sidebar.setObjectName("Sidebar")
-        self.sidebar.setFixedWidth(220)
+        self.sidebar.setFixedWidth(224)
         sb_layout = QVBoxLayout(self.sidebar)
-        sb_layout.setContentsMargins(12, 16, 12, 16)
-        sb_layout.setSpacing(12)
+        sb_layout.setContentsMargins(12, 16, 12, 14)
+        sb_layout.setSpacing(14)
 
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(6, 0, 0, 0)
+        brand_row.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(QSize(32, 32)))
+        logo.setFixedSize(32, 32)
+        brand_row.addWidget(logo)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(0)
         brand = QLabel("EPUB Explorer")
         brand.setObjectName("SidebarTitle")
-        sb_layout.addWidget(brand)
+        brand_text.addWidget(brand)
+        tagline = QLabel("Bibliothèque locale")
+        tagline.setObjectName("SidebarSubtitle")
+        brand_text.addWidget(tagline)
+        brand_row.addLayout(brand_text, 1)
+        sb_layout.addLayout(brand_row)
 
         self.nav = QListWidget()
         self.nav.setObjectName("NavList")
-        for label in NAV_LABELS:
-            self.nav.addItem(label)
+        self.nav.setIconSize(QSize(18, 18))
+        for label, icon_name in zip(NAV_LABELS, NAV_ICONS):
+            item = QListWidgetItem(icon(icon_name, ICON_MUTED, active_color=ACCENT), label)
+            self.nav.addItem(item)
         self.nav.currentRowChanged.connect(self._on_nav_changed)
         sb_layout.addWidget(self.nav, 1)
+
+        footer = QLabel(f"Version {__version__} · 100 % hors ligne")
+        footer.setObjectName("SidebarFooter")
+        footer.setContentsMargins(8, 0, 0, 0)
+        sb_layout.addWidget(footer)
 
         self.stack = QStackedWidget()
         self.search_view = SearchView(db)

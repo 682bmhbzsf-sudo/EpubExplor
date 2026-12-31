@@ -1,11 +1,21 @@
 # CONTEXT — EPUB Explorer
 
-> **Dernière mise à jour :** 2026-12-31  
-> **Version courante :** `1.0.0` (Prompt 1 + Prompt 2 + Prompt 3)  
-> **Environnement cible principal :** Debian 13 (Trixie), Python 3.11+, SQLite 3.40+ avec FTS5 (`unicode61 remove_diacritics 2`)  
-> **Statut global :** Prompt 3 finalisé (refus FS virtuels, navigation d’occurrences par chapitre sans re-recherche FTS5, filtres volume/dossier/doublons et badge `Doublon ×N`, lecteur 3 zones repliables, `benchmark_load.py` jusqu’à 50 000 livres, paquet `.deb` mis à jour), testé (**28/28 suites `unittest`**).
+> **Dernière mise à jour :** 2026-12-31 (fin de session)  
+> **Version courante :** `1.0.3` — paquet `releases/v1.0.3/epub-explorer_1.0.3_all.deb`, **installé et vérifié** sur le poste Debian 13 de développement  
+> **Dernière version publiée sur GitHub :** `v1.0.1` (tag + Release avec `.deb`) — 1.0.2 et 1.0.3 sont sur la branche `release/1.0.2`, **pas encore fusionnées dans `main` ni publiées**  
+> **Environnement :** Debian 13 (Trixie), GNOME Shell 48.7 sous **Wayland**, Python 3.13.5, PySide6 6.9.3, SQLite 3.46.1 (FTS5 `unicode61 remove_diacritics 2`), Node v22.24.0  
+> **Tests :** **64 réussis, 4 ignorés** (`pytest`, interface hors écran `QT_QPA_PLATFORM=offscreen`)
 
-Ce document constitue la **mémoire technique exhaustive** du projet : tout ce qui a été conçu, implémenté, corrigé et vérifié jusqu’à présent, ainsi que tout ce qu’il reste à faire pour les prochaines versions. **Ne rien omettre lors des futures mises à jour.**
+Ce document est la **mémoire technique exhaustive** du projet : tout ce qui a été conçu, implémenté, corrigé et vérifié, l’état exact du dépôt et de la machine, et **tout** ce qu’il reste à faire. **Ne rien omettre lors des futures mises à jour.** Les copies `CONTEXT.md` (racine) et `epub_explorer_v1/CONTEXT.md` doivent rester identiques.
+
+---
+
+## 0. Pour reprendre demain (checklist rapide)
+
+1. `git switch release/1.0.2 && git pull` — tout le travail 1.0.2 + 1.0.3 + documentation est sur cette branche (poussée).
+2. Vérifier dans l’application installée (1.0.3) : logo dans le dock GNOME (après reconnexion si besoin), nouveau design, voix anglaise Lessac (high) par défaut, lecture fluide de l’*Atlas historique du climat*.
+3. **Construire la 1.0.4** : le code de la branche contient deux correctifs **postérieurs** au paquet 1.0.3 installé (fréquence audio par voix, Piper trouvé dans `~/.local/bin`) — voir `CHANGELOG.md`, section *Non publié*.
+4. Ouvrir la PR `release/1.0.2` → `main`, fusionner, taguer et publier la Release GitHub (voir § 6, priorité 0).
 
 ---
 
@@ -21,7 +31,9 @@ Ce document constitue la **mémoire technique exhaustive** du projet : tout ce q
 
 ---
 
-## 2. Tout ce qui a été réalisé jusqu’à présent
+## 2. Socle 1.0.0 (Prompts 1 à 3) — inventaire d’origine
+
+> Inventaire rédigé lors de la release 1.0.0, conservé tel quel. Les évolutions ultérieures sont décrites en § 3 ; quand les deux diffèrent, **le § 3 fait foi** (par exemple `theme.py`, la barre du lecteur ou le nombre de tests).
 
 ### 2.1 Architecture modulaire Python (`/epub_explorer_v1/epub_explorer/`)
 
@@ -44,7 +56,8 @@ Ce document constitue la **mémoire technique exhaustive** du projet : tout ce q
 | `workers.py` | Workers `QThread` PySide6 (`ScanWorker` avec `pause`/`resume`/`cancel`, `RebuildIndexWorker`) évitant tout blocage de l’interface graphique. |
 | `reader_service.py` | Service indépendant de rendu de chapitre : sanitisation HTML, inlining sécurisé des CSS locaux (retrait `@import` et URLs externes), embarquement des images locales en `data:` URI (limite 5 Mio/image), neutralisation des URLs distantes/`file://`/`javascript:`, surbrillance optionnelle dans les nœuds texte uniquement, génération d’un document HTML avec `<meta http-equiv="Content-Security-Policy">` stricte et 3 thèmes (`paper`, `sepia`, `dark`). |
 | `cli.py` | Interface CLI JSON autonome (`python3 -m epub_explorer.cli`) exposant toutes les commandes : `volumes`, `stats`, `semantic-status`, `integrity`, `rebuild-fts`, `scan-history`, `favorites`, `history`, `languages`, `scan`, `index-file`, `search`, `books`, `book`, `reindex-book`, `remove-book`, `read-chapter`, `add-favorite`, `remove-favorite`, `save-position`, `backup`. |
-| `main.py` | Point d’entrée desktop PySide6 chargeant `ConfigManager`, le logging, la feuille de style et `MainWindow`. |
+| `main.py` | Point d’entrée desktop PySide6 chargeant `ConfigManager`, le logging, la feuille de style et `MainWindow`. *(1.0.3 : `configure_application()` — identité de bureau, logo, thème ; voir § 3.4.)* |
+| `tts_engine.py` | Moteur de synthèse vocale hors ligne : découpage en phrases, découverte et classement des voix (Piper, Speech Dispatcher, eSpeak NG), lecteur `LocalTTSPlayer` (thread, pause/reprise, rappel par phrase). *(Ligne ajoutée en 1.0.3 : le module existait depuis 1.0.0 mais manquait à cet inventaire.)* |
 
 ### 2.2 Interface graphique PySide6 (`/epub_explorer_v1/epub_explorer/ui/`)
 
@@ -110,64 +123,163 @@ Ce document constitue la **mémoire technique exhaustive** du projet : tout ce q
 
 ---
 
-## 3. État technique de la machine / environnement actuel
+## 3. Évolutions depuis la 1.0.0 (sessions du 31/12/2026)
 
-- **Dépôt Git** : l’environnement sandbox AI Studio ne contient actuellement **aucun dépôt `.git` ni remote configuré** ; la synchronisation/commit vers GitHub doit être effectuée via le panneau **GitHub** d’AI Studio (ou localement après export des sources).
-- **Dépendances installées dans la sandbox** : Python 3.11.2, SQLite 3.40.1 (FTS5 `remove_diacritics 2` actif), `dpkg-deb`, `tar`, `gzip`, `convert` (ImageMagick sans délégué `rsvg-convert`), Node v22.24.0.
-- **Paquets Python absents de la sandbox (normal)** : `PySide6`, `EbookLib`, `beautifulsoup4`, `lxml`, `pytest` (à installer sur Debian 13 via `install.sh` ou `epub-explorer-setup`).
-- **Base web actuelle** : `data/library.db` générée automatiquement au démarrage à partir de `data/sample_library/` (4 livres, 11 chapitres).
+### 3.1 Version 1.0.1 — Corrections P2 *(publiée : tag `v1.0.1`, Release GitHub « EPUB Explorer 1.0.1 — Corrections P2 »)*
+
+Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
+
+- **Surlignage du lecteur insensible aux accents** (`reader_service.py`) : `liberte` surligne `liberté` et inversement ; entités HTML (`&eacute;`, `&#233;`) et caractères combinés NFD pris en compte ; limites de mots respectées ; requêtes multi-mots, expressions, `AND` / `OR` / `NOT` / `-mot` interprétées comme FTS5 (`compile_fts_query`). Balisage, attributs, `<style>`, `<script>`, commentaires et SVG jamais modifiés. Ligatures (`œ` / `oe`) et `ß` volontairement non dépliés, comme FTS5.
+- **Espace de travail à trois zones simultanées** : Bibliothèque | Résultats | Lecteur dans l’interface PySide6 (`ui/workspace_view.py`) et dans l’interface web (`src/components/WorkspaceLayout.tsx`, logique pure `src/lib/workspaceLayout.ts`). Séparateurs redimensionnables, repli / réouverture sans perte de contenu, maximisation temporaire du lecteur, réinitialisation. Ouvrir un livre ou un résultat ne change plus d’écran ; le lecteur se positionne sur l’occurrence choisie. Les trois vues sont réutilisées en une seule instance chacune.
+- **Défaut bloquant découvert et corrigé** : l’interface Qt ne démarrait plus (`local_only=` au lieu de `local_files_only=` dans `create_default_semantic_backend`, 3 appels dans `search_view.py` et `settings_view.py`).
+- **Cartes de résultats Qt** : bouton « Ouvrir le chapitre » à nouveau lisible (le style de carte s’appliquait aux boutons).
+- Barres de filtres et d’actions en disposition fluide (`ui/flow_layout.py`) ; mode compact de la bibliothèque en zone étroite.
+- `build_deb.sh` : `${VERSION}` utilisé pour le fichier `copyright` et le message `postinst` (au lieu de `1.0.0` en dur).
+- Tests : `tests/test_highlight_accents.py` (14), `tests/test_workspace_ui.py` (14 tests d’interface hors écran), `npm run test:ui-logic` (6 tests de logique web).
+- Paquet : `releases/v1.0.1/epub-explorer_1.0.1_all.deb`, SHA-256 `e09bdad29ce705353781eb083fb7dba1db7c9317bc5f769f804e1357c6cf18ba`. `releases/v1.0.0/` conservé.
+- Limites connues (rapport P2) : sous 960 px utiles, le web affiche une zone à la fois (onglets) ; repérage de la N-ième occurrence approximatif si un mot est coupé par une balise en ligne ; la disposition des zones n’est pas enregistrée dans `settings.json` ; `_SAFE_WORD_RE` de `compile_fts_query` fragmente une requête saisie en NFD (moteur non modifié).
+
+### 3.2 Version 1.0.2 — Lecture vocale fluide *(paquet construit et installé ; PR #2 fusionnée dans `main` ; release non publiée)*
+
+- **Problème** : sur les EPUB convertis depuis un PDF (pdf2htmlEX, ex. *Atlas historique du climat*), chaque ligne visuelle est un `<div>` positionné ; `split_sentences` prenait chaque ligne pour un paragraphe et Piper marquait une pause à chaque fin de ligne (« Ensuite, » / « l’existence de vastes calottes… »).
+- **Correctif** (`tts_engine.py`) : `_merge_line_fragments()` + `_join_fragment()` recollent les fragments d’une même phrase avant le découpage :
+  - ligne suivante commençant par une minuscule ou une ponctuation (`: ; , . ) »`…) ;
+  - ligne finissant par une virgule, un tiret, un trait d’union, une apostrophe ou un mot-outil (`_FR_LINKING_WORDS` : « sur », « de », « vers »…, et quelques mots anglais) ;
+  - nombre suivi d’un mot en minuscule (« Vers » / « 34 millions d’années ») ;
+  - exposants détachés : `XIV` + `e` → `XIVe`, `40` + `es` → `40es` ;
+  - restent séparés : titres, numéros de section (`2.2.3`), libellés de carte écrits lettre par lettre (`V e n t`).
+- Caractères invisibles supprimés (`\ufeff`, `\u200b`, `\u00ad`…), glyphes de la zone d’usage privé (`\ue000`–`\uf8ff`) et espaces fines remplacés par une espace.
+- `Sentence.anchor` / `Sentence.highlight_text` : le surlignage dans la page (`findText` de Qt WebEngine) cherche le premier morceau visible d’une phrase recollée, la recherche ne traversant pas plusieurs blocs.
+- Vérification : chapitres de l’Atlas (phrases entières) et échantillon de recollages sur des livres « normaux » de la bibliothèque réelle (règles resserrées après les premiers essais : titres, numéros de section et guillemets ouvrants ne sont plus recollés ; cas discutables restants : pointillés de table des matières, index).
+- Tests : `tests/test_tts_line_fragments.py` (5).
+- Paquet : `releases/v1.0.2/epub-explorer_1.0.2_all.deb`, SHA-256 `f7cf820e9b6edf35b323aac9cb72b93e070335fc1d212aaa636b701f70f99626` (commit `8fc2a31`). **Jamais tagué ni publié** sur GitHub.
+- Non fait : l’atelier web garde son propre découpeur (`src/lib/sentences.ts`), non modifié ; écoute réelle avec Piper non vérifiée par l’assistant (seulement la liste de suivi).
+
+### 3.3 Voix Piper installées sur le poste (hors dépôt)
+
+- Piper `piper-tts` 1.4.1 installé dans `~/.local/bin/piper` (installation `pip --user` ; la documentation recommande désormais `pipx install piper-tts`).
+- `~/.local/share/LibreLector/voices/` : `fr_FR-siwis-medium`.
+- `~/.local/share/epub-explorer/voices/` : `en_US-lessac-high`, `en_US-ryan-high`, `en_GB-alba-medium` (téléchargées le 31/12/2026 depuis `rhasspy/piper-voices`).
+- Détection vérifiée avec le code installé : 4 voix Piper (`Siwis`, `Alba`, `Lessac`, `Ryan`).
+
+### 3.4 Version 1.0.3 — Nouvelle interface *(paquet construit et installé ; sur la branche `release/1.0.2`, non fusionné, non publié)*
+
+- **Logo de Python dans le dock** (cause : sous Wayland, GNOME rattache la fenêtre au lanceur par son `app_id` ; la fenêtre s’annonçait « python3 ») :
+  - `main.py` : `configure_application()` → `setDesktopFileName("epub-explorer")`, `setWindowIcon(app_icon())`, `RESOURCE_NAME=epub-explorer` (instance `WM_CLASS` sous X11) ;
+  - `StartupWMClass=epub-explorer` dans l’entrée `.desktop` du paquet (`build_deb.sh`) et dans `epub-explorer.desktop` (sources), qui gagne aussi `Icon=__APP_DIR__/epub-explorer.svg` (absente auparavant) ;
+  - logo embarqué dans le paquet Python : `epub_explorer/ui/assets/epub-explorer.svg` (copie de `epub-explorer.svg`).
+- **Design** :
+  - `ui/theme.py` réécrit : jetons (couleurs, rayon 8 px, hauteur de contrôle 32 px, accent `#1F5C70`), style **Fusion**, `QPalette`, feuille de style complète (champs, listes déroulantes avec chevrons SVG, compteurs, cases à cocher, listes, tableaux, cartes `#Card` / `#HitCard`, `QGroupBox` à titre intérieur, barres de défilement fines, séparateurs, infobulles) ; seuls les conteneurs de premier niveau peignent le fond ; rôles de libellés `role="h1|h2|muted|caption|accent|danger|empty"` ;
+  - `ui/icons.py` (nouveau) : ~30 icônes vectorielles au trait (style Lucide) teintées à la volée, états désactivé / actif / sélectionné, variante `icon_with_gap()` (marge icône-texte), `app_icon()` (thème système puis fichier embarqué), flèches de la feuille de style écrites dans `~/.cache/epub-explorer/qss-icons/` ;
+  - `ui/widgets.py` (nouveau) : `tool_button()`, `set_button_icon()`, `tool_group()` (pastille de contrôles), `tool_separator()` ;
+  - barre latérale : logo, sous-titre « Bibliothèque locale », icônes de navigation, version en pied ;
+  - barre de l’espace de travail : icônes, actions à droite ;
+  - **lecteur** : titre + favori + plein écran sur une ligne ; groupes *navigation* + *recherche dans le livre* · *mise en page + thème* · *taille + zoom* · *lecture audio (⏮ Lire ⏹ ⏭ · Suivi)* · *langue + voix + ↻ + vitesse* ; boutons à icônes avec infobulles ; listes déroulantes rétrécissables (largeurs minimales explicites) ; langue en largeur fixe 108 px ;
+  - pagination Bibliothèque / Recherche en groupes à chevrons ; navigation d’occurrences des cartes en groupe ; icônes sur Rechercher, Ouvrir, Copier, Favoris ;
+  - styles codés en dur supprimés de toutes les vues (seule exception : couleur du texte de la barre de progression du scanner, calculée selon l’avancement).
+- **Largeur minimale** : les premiers groupes imposaient 1266 px à la fenêtre (4 tests d’interface en échec) ; après scission et listes rétrécissables : **1045 px** (926 px en 1.0.1 ; limite du test : 1060 px).
+- **Voix par défaut** : `_piper_tier_rank()` — à qualité égale, `high` > `medium` > `low` > `x_low` (`pick_best_voice`). En anglais : Lessac (high) au lieu d’Alba (medium).
+- Tests : `tests/test_app_identity.py` (2 ; le test des fichiers d’empaquetage est ignoré dans le paquet installé), classement des voix par niveau dans `test_epub_explorer.py`.
+- Paquet : `releases/v1.0.3/epub-explorer_1.0.3_all.deb`, SHA-256 `39ba70510bf3c5f12a0930ab907bb8bbe94dffefe5897740420675210bd227b1` ; installé par l’utilisateur (`1.0.2 → 1.0.3`) ; capture hors écran : `docs/assets/screenshot-qt-workspace.png`.
+
+### 3.5 Après le paquet 1.0.3 *(dans le code de la branche, pas encore dans un paquet)*
+
+- **Fréquence audio par voix** : `piper_sample_rate()` lit `audio.sample_rate` dans le `.onnx.json` du modèle ; `find_audio_player(sample_rate)` passe cette fréquence à `aplay` / `pw-cat` / `pacat` (auparavant 22 050 Hz forcés : `fr_FR-tom-medium` à 44 100 Hz aurait été lu au ralenti, `de_DE-kerstin-low` et `de_DE-ramona-low` à 16 000 Hz en accéléré).
+- **Piper trouvé dans `~/.local/bin`** même si ce dossier manque au `PATH` (application lancée depuis le menu du bureau, installation `pipx`).
+- **Documentation** : section complète « 🔊 Voix » dans les deux README (installation de Piper par `pipx`, fonction `piper_voice`, voix recommandées en français, anglais, allemand, espagnol et italien avec qualité, fréquence et taille relevées sur le dépôt `rhasspy/piper-voices`, utilisation, limites, dépannage) ; README modernisés (icônes, admonitions GitHub, tableaux, capture Qt) ; ce CONTEXT ; CHANGELOG.
+- Les 18 adresses de voix ont été vérifiées (réponse HTTP valide), ainsi que la fréquence et le nombre de locuteurs des 14 voix recommandées.
+
+### 3.6 Git, GitHub et releases
+
+- Dépôt : `https://github.com/682bmhbzsf-sudo/EpubExplor` (remote `origin`), branche par défaut `main`.
+- PR #1 `release/1.0.1` → `main` : fusionnée (`bf41bf6`), branche supprimée ; tag annoté `v1.0.1` ; Release GitHub publiée (`.deb` + `SHA256SUMS`).
+- PR #2 `fix/tts-phrases-pdf` → `main` : fusionnée (`f795258`), branche supprimée.
+- Branche `release/1.0.2` (poussée) : `8fc2a31` (1.0.2) puis le commit de fin de session (1.0.3 + correctifs + documentation). **Pas de PR ouverte.**
+- Pas d’intégration continue : aucune vérification automatique sur GitHub.
 
 ---
 
-## 4. Tout ce qu’il reste à faire (Feuille de route complète)
+## 4. État technique de la machine et de l’environnement
 
-### Priorité 1 — Validation réelle sur poste Debian 13 physique / VM
-1. Installer `releases/v1.0.0/epub-explorer_1.0.0_all.deb` sur une vraie machine **Debian 13 (Trixie)** (X11 et Wayland).
-2. Exécuter `epub-explorer-setup` et vérifier le téléchargement/installation propre des wheels `PySide6`, `PySide6-Addons`, `EbookLib`, `beautifulsoup4`, `lxml` sans conflit système.
-3. Vérifier `epub-explorer` en conditions réelles :
-   - Ouverture de gros EPUB réels (romans, livres illustrés, EPUB 2 anciens, EPUB 3 complexes, encodages `cp1252`).
-   - Rendu réel **Qt WebEngine** (images, CSS, polices embarquées, plein écran, blocage JS/réseau vérifié).
-   - Comportement du fallback `QTextBrowser` si Qt WebEngine est désactivé.
-   - Montage/démontage à chaud de clés USB et disques externes (`/media/$USER/...`).
-   - Vérification de l’icône `epub-explorer.svg` dans GNOME / KDE / XFCE.
-4. Prendre une **vraie capture d’écran desktop PySide6** sur Debian 13 (et des captures du Lecteur, de la Bibliothèque et du Scanner) pour remplacer/compléter la capture vectorielle `docs/assets/screenshot-search.svg`.
-5. Vérifier le paquet `.deb` avec `lintian epub-explorer_1.0.0_all.deb` sur Debian 13 et corriger tout avertissement mineur (ex: `maintainer` réel, changelog Debian compressé `changelog.Debian.gz`, manpage `man/man1/`).
-
-### Priorité 2 — Robustesse, indexation et grandes bibliothèques (10 000+ livres)
-6. **Reprise après interruption de scan** : persister une file d’attente des fichiers découverts dans SQLite (table `scan_queue`) pour reprendre exactement au livre suivant après fermeture brutale ou coupure de courant.
-7. **Indexation par lots optimisée** : regrouper les commits SQLite par lots configurables (`batch_size` de `config.py`, déjà défini à 25 mais à exploiter dans `indexer.py`) pour accélérer drastiquement les scans initiaux sur de gros disques.
-8. **Pagination côté base dans `Bibliothèque`** : éviter de charger tous les livres en mémoire lorsqu’une bibliothèque dépasse plusieurs dizaines de milliers d’entrées (`LIMIT`/`OFFSET` + `COUNT(*)` dans `database.py` et `library_view.py`).
-9. **Gestion UI des fichiers absents et doublons** : ajouter un onglet/filtre dédié *Absents* et *Doublons* avec actions assistées (re-lier vers un nouveau chemin, supprimer l’entrée orpheline après confirmation).
-10. **Sauvegarde exacte du défilement pixel dans `iframe sandbox=""` (web) et Qt WebEngine** : la position réelle est désormais enregistrée et restaurée sans écrasement à `0.0` ni constante `0.1` (scroll natif `QWebEnginePage` / `QTextBrowser` / panneau audio + index de phrase TTS + ancre `findText` sans JS). Une précision au pixel près côté `<iframe sandbox="">` web reste volontairement exclue tant que JavaScript reste désactivé dans le bac à sable.
-11. **Action « Consulter les autres occurrences »** : afficher la liste complète de tous les passages correspondants dans le même chapitre (actuellement seule la première fenêtre d’extrait est affichée dans la carte de résultat).
-12. **Export / édition des paramètres complets dans l’UI PySide6** : rendre configurables le répertoire de stockage de la base, la taille de police/thème par défaut du lecteur, la pagination, et les volumes sélectionnés (persistance automatique de la case cochée dans `scanner_view.py`).
-13. **Tests d’intégration GUI & charge** : ajouter des tests `pytest-qt` sur Debian 13, un test de benchmark sur 1 000–5 000 EPUB synthétiques et un test sur des fichiers EPUB mal formés issus du terrain (encodages variés, `toc.ncx` cassé, images manquantes).
-
-### Priorité 3 — Fonctionnalités éditoriales avancées (V1.1 / V1.2)
-14. **Pagination EPUB 3 (`page-list`)** : extraire les marqueurs `epub:type="page-list"` lorsqu’ils sont présents dans un EPUB 3 sans jamais inventer de numéro de page lorsqu’ils sont absents.
-15. **Recherche par métadonnées / facettes enrichies** : filtres par plage d’années de publication, éditeur, volume source, dossier racine, et suggestions d’auteurs.
-16. **Obfuscation de polices CSS (IDPF / Adobe)** : décoder proprement les polices embarquées obfusquées lors du chargement dans `reader_service.py` (hors DRM textuel, toujours strictement refusé).
-17. **Export des favoris et annotations** : exporter la liste des favoris en Markdown, CSV ou JSON localement.
-18. **Thème sombre complet de l’interface PySide6** : ajouter un sélecteur Clair / Sombre cohérent avec le lecteur.
-19. **Raccourcis clavier** : `Ctrl+K` / `Ctrl+F` (recherche), `←` / `→` (chapitres), `F11` (plein écran), `Ctrl++` / `Ctrl+-` (taille du texte).
-
-### Priorité 4 — Recherche sémantique locale (V2.0)
-20. Implémenter un adaptateur concret de `SemanticSearchBackend` (`semantic_search.py`) **strictement optionnel** et désactivé par défaut :
-    - Dépendances optionnelles (`requirements-semantic.txt`) : `sentence-transformers` (modèle multilingue local type `paraphrase-multilingual-MiniLM-L12-v2`) + index vectoriel local (`sqlite-vec` ou `FAISS` CPU).
-    - **Aucun téléchargement automatique** : import ou activation manuelle par l’utilisateur depuis un dossier de modèle local.
-    - Stockage séparé des vecteurs (ex. `semantic_index.db`) pour ne jamais impacter la base FTS5.
-    - Découpage en chunks de paragraphes, indexation incrémentale par worker en arrière-plan, mode hybride optionnel BM25 + sémantique (RRF).
-
-### Priorité 5 — Distribution, CI et qualité industrielle
-21. **Signature & dépôt Debian** : remplacer le champ `Maintainer` générique, ajouter `man/man1/epub-explorer.1`, générer `changelog.Debian.gz`, vérifier `lintian` à 0 erreur, signer le `.deb` / `SHA256SUMS` avec GPG.
-22. **Intégration continue (GitHub Actions)** : workflow exécutant à chaque push `compileall`, `unittest`/`pytest`, `tsc --noEmit`, `npm run build`, construction de `epub-explorer_<version>_all.deb` et publication automatique sur GitHub Releases.
-23. **Format AppImage ou Flatpak (optionnel)** : si besoin d’une distribution multi-distributions au-delà de Debian 13.
-24. **Synchronisation Git** : connecter le dépôt GitHub, committer le code, créer le tag `v1.0.0`, et attacher `releases/v1.0.0/epub-explorer_1.0.0_all.deb` + `SHA256SUMS` à la Release GitHub.
+- **Poste de développement réel** : Debian 13 (Trixie), GNOME 48.7 / Wayland. (Les sections héritées mentionnant un « sandbox AI Studio » sans dépôt Git sont obsolètes : le dépôt est cloné localement dans `~/claude-workspace/EpubExplor` avec remote GitHub.)
+- **Application installée** : paquet `epub-explorer` 1.0.3 (`/usr/lib/epub-explorer`, `/usr/bin/epub-explorer`, `/usr/share/applications/epub-explorer.desktop`, icône hicolor).
+- **Venv utilisateur** : `~/.local/share/epub-explorer/venv` (Python 3.13.5, PySide6 6.9.3) — utilisé aussi pour lancer les tests (`QT_QPA_PLATFORM=offscreen …/venv/bin/python -m pytest -q tests`).
+- **Données utilisateur** : `~/.local/share/epub-explorer/library.db` (bibliothèque réelle, dont l’*Atlas historique du climat*), `backups/`, `logs/`, `voices/` ; cache `~/.cache/epub-explorer/qss-icons/`.
+- **Atelier web** : `node_modules` **absent** dans le clone actuel → `npm install` nécessaire avant `npm run lint`, `npm run test:ui-logic`, `npm run dev`. Les numéros de version de `server.ts`, `src/App.tsx` et `src/components/SettingsView.tsx` ont été modifiés sans vérification `tsc` (changement de chaînes uniquement).
+- Paquets système utiles présents : `dpkg-deb`, `aplay`, `wget`, `curl`, `gh` (authentifié).
 
 ---
 
-## 5. Conventions de maintien de ce fichier
+## 5. Procédure de release (telle qu’appliquée pour 1.0.1 → 1.0.3)
 
-- Mettre à jour `CONTEXT.md` (racine **et** `epub_explorer_v1/CONTEXT.md`) et `CHANGELOG.md` à chaque jalon majeur ou correction de bug.
-- Garder `epub_explorer/__init__.py` (`__version__`), `build_deb.sh`, `README.md`, `RELEASE_NOTES.md`, `server.ts` (`/api/release`) et `src/components/SettingsView.tsx` alignés sur le même numéro de version.
+1. Passer `__version__` (`epub_explorer/__init__.py`), les deux README, `server.ts` (`/api/release` : dossier, nom de fichier, version), `src/App.tsx` (bouton « Paquet .deb »), `src/components/SettingsView.tsx` à la nouvelle version.
+2. Ajouter l’entrée dans `CHANGELOG.md` **et** `epub_explorer_v1/CHANGELOG.md` (identiques), et en tête de `epub_explorer_v1/RELEASE_NOTES.md`.
+3. Lancer les tests ; supprimer les `__pycache__` ; construire avec `(umask 022 && bash ./build_deb.sh ../releases/vX.Y.Z)` depuis `epub_explorer_v1/` (le script n’est pas exécutable : `bash` explicite).
+4. Vérifier : `dpkg-deb -f … Version`, propriétaires `root/root`, aucun `__pycache__` / `.pyc`, différence de liste de fichiers avec la version précédente, extraction (`dpkg-deb -x`) et tests sur le code extrait, `sha256sum -c SHA256SUMS`.
+5. **Ne jamais reconstruire un numéro déjà installé ou publié** : apt refuse de réinstaller une version identique ; incrémenter le numéro.
+6. Commit `chore(release): version X.Y.Z …`, push, PR vers `main`, fusion, tag annoté `vX.Y.Z`, Release GitHub avec `.deb` + `SHA256SUMS` (`gh release create vX.Y.Z --verify-tag …`).
+
+---
+
+## 6. Tout ce qu’il reste à faire (feuille de route complète)
+
+### Priorité 0 — Immédiat (prochaine session)
+1. **Vérifier la 1.0.3 installée** : logo d’EPUB Explorer dans le dock GNOME et le sélecteur de fenêtres (se reconnecter si l’ancienne association persiste) ; nouveau design sur un vrai affichage (les captures n’ont été faites que hors écran) ; voix Lessac (high) par défaut en anglais ; lecture fluide de l’Atlas avec Piper et surlignage du premier morceau de chaque phrase recollée.
+2. **Construire et installer la 1.0.4** avec les correctifs du § 3.5 (fréquence audio par voix, Piper dans `~/.local/bin`) ; tester une voix 16 kHz (`de_DE-kerstin-low`) et une voix 44,1 kHz (`fr_FR-tom-medium`).
+3. **Ouvrir la PR `release/1.0.2` → `main`**, la fusionner, taguer `v1.0.2` (sur `8fc2a31`), `v1.0.3` et `v1.0.4`, et publier les Releases GitHub (au minimum la dernière, avec `.deb` + `SHA256SUMS`). Décider s’il faut garder dans le dépôt les `.deb` jamais publiés (`releases/v1.0.2`, `releases/v1.0.3`) : chaque paquet pèse ~340 Ko.
+4. `npm install` puis `npm run lint`, `npm run test:ui-logic` et `npm run build` pour revalider l’atelier web.
+
+### Priorité 1 — Lecture à voix haute
+5. **Voix multi-locuteurs** (`en_US-libritts-high`, `fr_FR-upmc-medium`, `es_ES-sharvard-medium`…) : lire `num_speakers` / `speaker_id_map` dans le `.onnx.json`, proposer chaque locuteur comme une voix distincte et passer `--speaker` à Piper.
+6. **Gestion des voix dans l’application** (Paramètres) : liste des voix installées, ouverture du dossier, suppression, et téléchargement **déclenché explicitement par l’utilisateur** depuis `rhasspy/piper-voices` (jamais automatique, conformément aux principes), avec taille affichée et vérification des deux fichiers.
+7. **Langues de la liste** : ajouter les autres langues Piper (portugais, néerlandais, polonais…) ou dériver la liste des voix installées ; sélectionner automatiquement la langue à partir de `dc:language` du livre.
+8. Mémoriser la voix et la vitesse choisies par langue dans `settings.json`.
+9. Porter le recollage des lignes (§ 3.2) dans `src/lib/sentences.ts` (atelier web).
+10. Écouter et affiner les règles de recollage sur d’autres conversions PDF (colonnes multiples, légendes de figures, notes de bas de page intercalées) ; envisager l’ordre de lecture par position (`top` / `left` des blocs pdf2htmlEX) pour les mises en page en colonnes.
+11. Lecture de la phrase en cours avec mise en évidence plus précise dans la page (au-delà du premier morceau), sans activer JavaScript.
+
+### Priorité 2 — Interface
+12. **Thème sombre de l’interface** (les jetons de `theme.py` sont prêts : dupliquer la palette et la feuille de style, sélecteur Clair / Sombre / Système dans Paramètres, synchronisé avec le thème du lecteur).
+13. Remplacer les derniers indicateurs texte (`Filtres ▾` / `Filtres ▴`) par des icônes chevron.
+14. Table des matières : éviter la troncature des titres longs en zone étroite (infobulle avec le titre complet, ou retour à la ligne sans élision).
+15. Réduire encore la largeur minimale de la fenêtre (1045 px) pour les écrans de 1024 px ; mémoriser largeurs et replis des zones dans `settings.json` (limite P2).
+16. Persistance de la case cochée des volumes dans `scanner_view.py`.
+17. **Disques et indexation** : vérifier sur la machine réelle que la liste ne montre aucun montage technique (AppImage `fuse`, couches `overlayfs`…) et les filtrer si besoin.
+18. Raccourcis clavier : `Ctrl+K` / `Ctrl+F` (recherche), `←` / `→` (chapitres), `F11` (plein écran), `Ctrl++` / `Ctrl+-` (taille), `Espace` (lecture / pause).
+19. Harmoniser le design de l’atelier web avec la 1.0.3 (mêmes couleurs, icônes Lucide déjà disponibles côté React).
+20. Captures d’écran réelles (affichage GNOME, pas seulement hors écran) du Lecteur, de la Bibliothèque, du Scanner et des Paramètres pour le README.
+
+### Priorité 3 — Validation réelle et robustesse
+21. Tester l’application installée sous **X11** (vérifier `StartupWMClass` / `WM_CLASS`), sur KDE et XFCE.
+22. Gros EPUB réels (romans, illustrés, EPUB 2 anciens, `cp1252`), montage / démontage à chaud de disques USB (`/media/$USER/...`), repli `QTextBrowser`.
+23. **Liens symboliques** : le parcours ignore les symlinks par défaut (`folder_crawler.py`) ; proposer une option documentée dans l’interface.
+24. Gestion UI des fichiers absents (re-lier vers un nouveau chemin, supprimer l’entrée orpheline après confirmation).
+25. Liste complète des occurrences d’un chapitre dans la carte de résultat.
+26. Paramètres complets dans l’UI : emplacement de la base, police / thème par défaut du lecteur, taille de page.
+27. Corriger la fragmentation des requêtes saisies en NFD dans `compile_fts_query` (`_SAFE_WORD_RE`, limite P2).
+28. Tests de charge et d’EPUB mal formés issus du terrain (`toc.ncx` cassé, images manquantes, encodages variés).
+
+### Priorité 4 — Fonctionnalités éditoriales
+29. Recherche par facettes enrichies : plage d’années, éditeur, suggestions d’auteurs.
+30. Décodage des polices obfusquées IDPF / Adobe dans `reader_service.py` (jamais de contournement de DRM textuel).
+31. Export des favoris et annotations (Markdown, CSV, JSON) ; annotations libres.
+32. Recherche sémantique : documentation d’installation du modèle local pas à pas, indicateur de progression de l’indexation vectorielle.
+
+### Priorité 5 — Distribution et qualité
+33. `lintian` à 0 erreur : `Maintainer` réel, `changelog.Debian.gz`, page de manuel `man/man1/epub-explorer.1`, `copyright` complet.
+34. Signature GPG du `.deb` et de `SHA256SUMS` ; dépôt APT éventuel.
+35. **Intégration continue GitHub Actions** : `compileall`, tests Python (hors écran), `tsc --noEmit`, `npm run build`, construction du `.deb`, publication automatique sur GitHub Releases au tag.
+36. Rendre `build_deb.sh` exécutable dans le dépôt (`chmod +x`, actuellement non exécutable).
+37. Mettre à jour automatiquement le badge du nombre de tests (actuellement écrit à la main : 64).
+38. AppImage ou Flatpak (optionnel) pour d’autres distributions.
+
+---
+
+## 7. Conventions de maintien de ce fichier
+
+- Mettre à jour `CONTEXT.md` (racine **et** `epub_explorer_v1/CONTEXT.md`, identiques) et les deux `CHANGELOG.md` (identiques) à chaque jalon ou correction.
+- Garder alignés sur le même numéro de version : `epub_explorer/__init__.py`, les deux `README.md`, `RELEASE_NOTES.md`, `server.ts` (`/api/release`), `src/App.tsx`, `src/components/SettingsView.tsx`.
+- Les couleurs de l’interface Qt ne se définissent que dans `ui/theme.py` ; les vues utilisent `objectName` et la propriété `role`.
+- Les icônes s’ajoutent dans `ui/icons.py` (`_PATHS`, tracés 24×24 au trait).
+- Aucun téléchargement automatique (modèles d’IA, voix) : toute récupération réseau est déclenchée explicitement par l’utilisateur.
 - Ne jamais publier de secrets, clés API, données personnelles ou livres protégés par droits d’auteur dans le dépôt.

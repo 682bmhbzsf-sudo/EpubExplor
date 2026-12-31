@@ -42,7 +42,7 @@ class SettingsView(QWidget):
         layout.setSpacing(14)
 
         header = QLabel("Paramètres")
-        header.setStyleSheet("font-size: 20px; font-weight: 700;")
+        header.setProperty("role", "h1")
         layout.addWidget(header)
 
         db_group = QGroupBox("Base de données SQLite")

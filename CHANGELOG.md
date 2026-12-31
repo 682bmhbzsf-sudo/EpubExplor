@@ -3,6 +3,37 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+> Dans le code de la branche `release/1.0.2`, mais **pas dans le paquet `epub-explorer_1.0.3_all.deb`** déjà construit. Sera livré avec la prochaine version (1.0.4).
+
+### Corrigé
+- **Fréquence audio des voix Piper** (`tts_engine.py`) : chaque modèle est lu à sa propre fréquence (`audio.sample_rate` de son `.onnx.json`), transmise à `aplay`, `pw-cat` ou `pacat`. Auparavant 22 050 Hz étaient imposés : `fr_FR-tom-medium` (44 100 Hz) passait au ralenti, `de_DE-kerstin-low` et `de_DE-ramona-low` (16 000 Hz) en accéléré.
+- **Piper introuvable depuis le menu du bureau** : `~/.local/bin` (installation `pipx` ou `pip --user`) est aussi exploré quand il manque au `PATH` de la session.
+
+### Documentation
+- **Section « 🔊 Voix » complète dans les deux README** : installation de Piper avec `pipx`, fonction `piper_voice` de téléchargement, voix recommandées en **français, anglais, allemand, espagnol et italien** (qualité, fréquence, taille), utilisation dans le lecteur, voix multi-locuteurs non prises en charge, licences et dépannage audio.
+- README modernisés : icônes de sections, admonitions GitHub, badges à jour (64 tests, voix Piper), tableau des suites de tests, capture réelle de l'interface Qt 1.0.3 (`docs/assets/screenshot-qt-workspace.png`), arborescence mise à jour.
+- `CONTEXT.md` réécrit : historique complet 1.0.0 → 1.0.3, état du dépôt, de GitHub et de la machine, procédure de release et feuille de route exhaustive.
+
+### Tests
+- `find_piper_binary` trouve Piper dans `~/.local/bin` hors du `PATH` ; fréquences 16 000 Hz (lue dans le `.onnx.json`) et 22 050 Hz (repli) transmises au lecteur audio. **64 réussis, 4 ignorés.**
+
+## [1.0.3] — 2026-12-31 (Nouvelle interface)
+
+### Modifié
+- **Interface PySide6 modernisée** : style Fusion, palette et feuille de style centralisées (`ui/theme.py`), contrôles de hauteur uniforme aux coins arrondis, vrais chevrons dans les listes déroulantes et compteurs, barres de défilement fines, cartes blanches pour les résultats et les réglages.
+- **Icônes vectorielles** (`ui/icons.py`) dans la barre latérale, les boutons et la pagination, à la place des caractères ⏮ ■ ↻ − +.
+- **Barre du lecteur en groupes** (navigation et recherche · mise en page et thème · taille et zoom · lecture audio · voix et vitesse), qui passent à la ligne d'un bloc en zone étroite (`ui/widgets.py`).
+- **Barre latérale** avec logo, sous-titre et version.
+- **Voix par défaut** : à qualité égale, un modèle Piper `high` est préféré à `medium`, puis `low` et `x_low`.
+
+### Corrigé
+- **Logo de Python dans le dock** au lieu de celui d'EPUB Explorer : la fenêtre déclare son identifiant de bureau (`setDesktopFileName`, Wayland) et son icône ; `StartupWMClass=epub-explorer` ajouté aux entrées `.desktop` (X11) ; ligne `Icon=` ajoutée au lanceur d'installation depuis les sources.
+
+### Tests
+- `tests/test_app_identity.py` (identité de bureau et icône) ; classement des voix par niveau de modèle.
+
 ## [1.0.2] — 2026-12-31 (Lecture vocale fluide)
 
 ### Corrigé

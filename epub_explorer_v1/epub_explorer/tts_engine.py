@@ -12,6 +12,7 @@ d'arguments strictes et séparateur `--` avant tout texte utilisateur.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -85,6 +86,17 @@ def _quality_rank(voice: TTSVoice) -> int:
     if voice.engine == "speech_dispatcher":
         return 2
     return 1
+
+
+_PIPER_TIER_RANK = {"high": 3, "medium": 2, "low": 1, "x_low": 0}
+
+
+def _piper_tier_rank(voice: TTSVoice) -> int:
+    """Niveau du modèle Piper d'après son nom (…-high.onnx > …-medium > …-low > …-x_low)."""
+    if voice.engine != "piper" or not voice.model_path:
+        return -1
+    m = _PIPER_NAME_RE.match(Path(voice.model_path).stem)
+    return _PIPER_TIER_RANK.get(m.group(4).lower(), -1) if m else -1
 
 
 _FR_LINKING_WORDS = {
@@ -255,17 +267,46 @@ def split_sentences(text: str) -> List[Sentence]:
 
 
 def find_piper_binary() -> Optional[str]:
-    return shutil.which("piper") or shutil.which("piper-tts")
+    """
+    Cherche Piper dans le PATH, puis dans ~/.local/bin (installation `pipx` ou `pip --user`) :
+    lancée depuis le menu du bureau, l'application n'hérite pas toujours de ce dossier dans son PATH.
+    """
+    search_path = os.pathsep.join(
+        p for p in (os.environ.get("PATH", ""), str(Path.home() / ".local" / "bin")) if p
+    )
+    for name in ("piper", "piper-tts"):
+        found = shutil.which(name, path=search_path)
+        if found:
+            return found
+    return None
 
 
-def find_audio_player() -> Optional[List[str]]:
+DEFAULT_PIPER_SAMPLE_RATE = 22050
+
+
+def piper_sample_rate(model_path: str | Path) -> int:
+    """
+    Fréquence d'échantillonnage d'un modèle Piper, lue dans son `.onnx.json`
+    (16 000 Hz pour la plupart des modèles low / x_low, 22 050 Hz en général, parfois 44 100 Hz).
+    Lire le flux brut à une autre fréquence accélère ou ralentit la voix.
+    """
+    config = Path(str(model_path) + ".json")
+    try:
+        rate = int(json.loads(config.read_text(encoding="utf-8"))["audio"]["sample_rate"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULT_PIPER_SAMPLE_RATE
+    return rate if 8000 <= rate <= 96000 else DEFAULT_PIPER_SAMPLE_RATE
+
+
+def find_audio_player(sample_rate: int = DEFAULT_PIPER_SAMPLE_RATE) -> Optional[List[str]]:
     """Détecte le lecteur PCM brut disponible sur Debian 13 (PipeWire / PulseAudio / ALSA)."""
+    rate = str(int(sample_rate))
     if shutil.which("aplay"):
-        return ["aplay", "-q", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"]
+        return ["aplay", "-q", "-r", rate, "-f", "S16_LE", "-t", "raw", "-"]
     if shutil.which("pw-cat"):
-        return ["pw-cat", "--playback", "--format", "s16", "--rate", "22050", "--channels", "1", "-"]
+        return ["pw-cat", "--playback", "--format", "s16", "--rate", rate, "--channels", "1", "-"]
     if shutil.which("pacat"):
-        return ["pacat", "--playback", "--format=s16le", "--rate=22050", "--channels=1"]
+        return ["pacat", "--playback", "--format=s16le", f"--rate={rate}", "--channels=1"]
     return None
 
 
@@ -409,12 +450,13 @@ def pick_best_voice(voices: List[TTSVoice], preferred_lang: str = "fr") -> Optio
             matching.sort(
                 key=lambda v: (
                     -_quality_rank(v),
+                    -_piper_tier_rank(v),
                     0 if v.lang.lower() in {f"{pref}-{pref}", "fr-fr"} else 1,
                     v.label.lower(),
                 )
             )
             return matching[0]
-    return sorted(voices, key=lambda v: (-_quality_rank(v), v.label.lower()))[0]
+    return sorted(voices, key=lambda v: (-_quality_rank(v), -_piper_tier_rank(v), v.label.lower()))[0]
 
 
 def clamp_speed(speed: float) -> float:
@@ -601,7 +643,7 @@ class LocalTTSPlayer:
 
     def _run_piper(self, voice: TTSVoice, start_index: int) -> None:
         piper_bin = find_piper_binary()
-        audio_cmd = find_audio_player()
+        audio_cmd = find_audio_player(piper_sample_rate(voice.model_path))
         if not piper_bin or not audio_cmd:
             raise RuntimeError("Piper ou lecteur audio ALSA/PipeWire introuvable.")
         if not Path(voice.model_path).exists():

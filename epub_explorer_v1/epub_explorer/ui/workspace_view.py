@@ -21,10 +21,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .widgets import set_button_icon
+
 PANE_LIBRARY = 0
 PANE_RESULTS = 1
 PANE_READER = 2
 PANE_LABELS = {PANE_LIBRARY: "Bibliothèque", PANE_RESULTS: "Résultats", PANE_READER: "Lecteur"}
+_PANE_ICONS = {PANE_LIBRARY: "library", PANE_RESULTS: "search", PANE_READER: "book-open"}
 
 # Largeurs initiales proportionnelles (≈ 24 % / 32 % / 44 %) : aucune largeur fixe imposée.
 _DEFAULT_RATIOS = (0.24, 0.32, 0.44)
@@ -58,22 +61,17 @@ class WorkspaceView(QWidget):
         # Barre d'outils : repli / réouverture de chaque zone, maximisation du lecteur, réinitialisation
         bar = QFrame()
         bar.setObjectName("WorkspaceBar")
-        bar.setStyleSheet(
-            "#WorkspaceBar { background: #FFFFFF; border-bottom: 1px solid #E2E5E9; }"
-            "#WorkspaceBar QPushButton { padding: 4px 10px; }"
-            "#WorkspaceBar QPushButton:checked { background: #E6EEF1; color: #1F4E5F; font-weight: 600; }"
-        )
         bar_layout = QHBoxLayout(bar)
-        bar_layout.setContentsMargins(12, 6, 12, 6)
+        bar_layout.setContentsMargins(16, 8, 16, 8)
         bar_layout.setSpacing(6)
         title = QLabel("Espace de travail")
-        title.setStyleSheet("font-weight: 700; color: #181C22;")
         bar_layout.addWidget(title)
-        bar_layout.addSpacing(8)
+        bar_layout.addSpacing(10)
 
         self.toggle_buttons: Dict[int, QPushButton] = {}
         for pane in (PANE_LIBRARY, PANE_RESULTS):
             btn = QPushButton(PANE_LABELS[pane])
+            set_button_icon(btn, _PANE_ICONS[pane])
             btn.setCheckable(True)
             btn.setChecked(True)
             btn.setToolTip(f"Replier / déplier la zone {PANE_LABELS[pane]}")
@@ -81,26 +79,24 @@ class WorkspaceView(QWidget):
             bar_layout.addWidget(btn)
             self.toggle_buttons[pane] = btn
 
+        bar_layout.addStretch(1)
         self.maximize_btn = QPushButton("Maximiser le lecteur")
+        set_button_icon(self.maximize_btn, "maximize")
         self.maximize_btn.setCheckable(True)
         self.maximize_btn.setToolTip("Replier temporairement Bibliothèque et Résultats (contenu conservé)")
         self.maximize_btn.toggled.connect(self.set_reader_maximized)
         bar_layout.addWidget(self.maximize_btn)
 
         self.reset_btn = QPushButton("Réinitialiser la disposition")
+        set_button_icon(self.reset_btn, "rotate-ccw")
         self.reset_btn.clicked.connect(self.reset_layout)
         bar_layout.addWidget(self.reset_btn)
-        bar_layout.addStretch(1)
         root.addWidget(bar)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setObjectName("WorkspaceSplitter")
         self.splitter.setHandleWidth(6)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setStyleSheet(
-            "#WorkspaceSplitter::handle { background: #E2E5E9; }"
-            "#WorkspaceSplitter::handle:hover { background: #1F4E5F; }"
-        )
         for idx, pane in enumerate(self._panes):
             self.splitter.addWidget(pane)
             self.splitter.setStretchFactor(idx, 1 if idx < PANE_READER else 2)

@@ -41,6 +41,7 @@ from ..reader_service import EpubReaderService
 from ..search_engine import compile_fts_query
 from ..text_processor import find_chapter_occurrences
 from .flow_layout import FlowLayout, flow_widget
+from .widgets import set_button_icon, tool_button, tool_group
 from ..tts_engine import (
     LocalTTSPlayer,
     Sentence,
@@ -286,124 +287,102 @@ class ReaderWidget(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(6)
+        root.setContentsMargins(14, 12, 14, 10)
+        root.setSpacing(10)
 
-        # Ligne 1 : Titre tronqué proprement + recherche + favori + plein écran
-        # Titre sur sa propre ligne, puis barres d'outils en flux (passage à la ligne en zone étroite)
-        header_row = FlowLayout(spacing=8)
+        # Ligne 1 : titre tronqué proprement, recherche dans le livre, favori, plein écran
+        header_row = QHBoxLayout()
+        header_row.setSpacing(8)
 
         self.title_label = _ElidedLabel("Aucun livre ouvert")
-        self.title_label.setStyleSheet("font-size: 15px; font-weight: 600; color: #181C22;")
-        root.addWidget(self.title_label)
+        self.title_label.setObjectName("ReaderTitle")
+        header_row.addWidget(self.title_label, 1)
 
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Rechercher dans le livre…")
-        self.search_input.setMinimumWidth(205)
-        self.search_input.setMaximumWidth(260)
-        self.search_input.returnPressed.connect(self._on_in_book_search)
-        header_row.addWidget(self.search_input)
-
-        self.fav_btn = QPushButton("Ajouter aux favoris")
+        self.fav_btn = tool_button("bookmark-plus", "Ajouter le passage aux favoris")
         self.fav_btn.clicked.connect(self._add_current_passage_favorite)
         header_row.addWidget(self.fav_btn)
 
-        self.fs_btn = QPushButton("Plein écran")
+        self.fs_btn = tool_button("maximize", "Plein écran")
         self.fs_btn.clicked.connect(self._toggle_fullscreen)
         header_row.addWidget(self.fs_btn)
-        root.addWidget(flow_widget(header_row))
+        root.addLayout(header_row)
 
-        # Ligne 2 : Navigation + Mise en page + Taille/Zoom + Thème
-        controls_row = FlowLayout()
-        controls_row.setSpacing(6)
+        # Ligne 2 : groupes de contrôles (navigation · affichage · lecture audio · voix),
+        # chaque groupe passe à la ligne d'un bloc quand la zone se rétrécit
+        controls_row = FlowLayout(spacing=8)
 
-        self.prev_btn = QPushButton("Précédent")
+        self.prev_btn = tool_button("chevron-left", "Chapitre précédent")
         self.prev_btn.clicked.connect(self._prev_chapter)
-        controls_row.addWidget(self.prev_btn)
-
-        self.next_btn = QPushButton("Suivant")
+        self.next_btn = tool_button("chevron-right", "Chapitre suivant")
         self.next_btn.clicked.connect(self._next_chapter)
-        controls_row.addWidget(self.next_btn)
+        controls_row.addWidget(tool_group(self.prev_btn, self.next_btn))
 
-        controls_row.addSpacing(8)
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Rechercher dans le livre…")
+        self.search_input.setMinimumWidth(200)
+        self.search_input.setMaximumWidth(280)
+        self.search_input.returnPressed.connect(self._on_in_book_search)
+        controls_row.addWidget(self.search_input)
 
         self.layout_combo = QComboBox()
-        self.layout_combo.addItem("Mise en page : Auto", "auto")
-        self.layout_combo.addItem("Mise en page : Original", "original")
-        self.layout_combo.addItem("Mise en page : Texte adapté", "reflowable")
+        self.layout_combo.addItem("Auto", "auto")
+        self.layout_combo.addItem("Original", "original")
+        self.layout_combo.addItem("Texte adapté", "reflowable")
         self.layout_combo.setToolTip(
-            "Auto détecte les atlas et pages fixes ; Original préserve strictement les schémas et le CSS de l'éditeur."
+            "Mise en page — Auto détecte les atlas et pages fixes ; Original préserve strictement "
+            "les schémas et le CSS de l'éditeur ; Texte adapté recompose le texte."
         )
         self.layout_combo.currentIndexChanged.connect(self._on_layout_mode_changed)
-        controls_row.addWidget(self.layout_combo)
 
         self.font_spin = QSpinBox()
         self.font_spin.setRange(12, 32)
         self.font_spin.setValue(self._font_size)
         self.font_spin.setSuffix(" px")
-        self.font_spin.setToolTip("Taille du texte en mode Adapté")
+        self.font_spin.setToolTip("Taille du texte en mode Texte adapté")
         self.font_spin.valueChanged.connect(self._on_font_changed)
-        controls_row.addWidget(self.font_spin)
 
-        self.zoom_out_btn = QPushButton("−")
-        self.zoom_out_btn.setObjectName("IconButton")
-        self.zoom_out_btn.setFixedWidth(36)
-        self.zoom_out_btn.setToolTip("Réduire le zoom")
+        self.zoom_out_btn = tool_button("minus", "Réduire le zoom")
         self.zoom_out_btn.clicked.connect(lambda: self._adjust_zoom(-10))
-        controls_row.addWidget(self.zoom_out_btn)
-
         self.zoom_fit_btn = QPushButton("Ajuster")
         self.zoom_fit_btn.setToolTip("Ajuster la page à la largeur de la fenêtre")
+        self.zoom_fit_btn.setMinimumWidth(56)
         self.zoom_fit_btn.clicked.connect(self._fit_zoom_to_view)
-        controls_row.addWidget(self.zoom_fit_btn)
-
-        self.zoom_in_btn = QPushButton("+")
-        self.zoom_in_btn.setObjectName("IconButton")
-        self.zoom_in_btn.setFixedWidth(36)
-        self.zoom_in_btn.setToolTip("Agrandir le zoom")
+        self.zoom_in_btn = tool_button("plus", "Agrandir le zoom")
         self.zoom_in_btn.clicked.connect(lambda: self._adjust_zoom(10))
-        controls_row.addWidget(self.zoom_in_btn)
 
         self.theme_combo = QComboBox()
         self.theme_combo.addItem("Papier", "paper")
         self.theme_combo.addItem("Sépia", "sepia")
         self.theme_combo.addItem("Sombre", "dark")
+        self.theme_combo.setToolTip("Thème de lecture")
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        controls_row.addWidget(self.theme_combo)
 
-        controls_row.addStretch(1)
-        root.addWidget(flow_widget(controls_row))
+        controls_row.addWidget(tool_group(self.layout_combo, None, self.theme_combo))
+        controls_row.addWidget(
+            tool_group(self.font_spin, None, self.zoom_out_btn, self.zoom_fit_btn, self.zoom_in_btn)
+        )
 
-        # Ligne 3 : Barre de lecture audio hors ligne (inspirée de LibreLector)
-        tts_row = FlowLayout()
-        tts_row.setSpacing(6)
-
-        self.tts_prev_btn = QPushButton("⏮")
-        self.tts_prev_btn.setObjectName("IconButton")
-        self.tts_prev_btn.setFixedWidth(38)
-        self.tts_prev_btn.setToolTip("Phrase précédente")
+        # Lecture audio hors ligne (inspirée de LibreLector)
+        self.tts_prev_btn = tool_button("skip-back", "Phrase précédente")
         self.tts_prev_btn.clicked.connect(self._tts_prev_sentence)
-        tts_row.addWidget(self.tts_prev_btn)
-
-        self.tts_play_btn = QPushButton("▶ Lire à voix haute")
-        self.tts_play_btn.setObjectName("PrimaryButton")
+        self.tts_play_btn = tool_button("play", "Lire à voix haute", text="Lire", primary=True)
         self.tts_play_btn.clicked.connect(self._tts_toggle_play_pause)
-        tts_row.addWidget(self.tts_play_btn)
-
-        self.tts_stop_btn = QPushButton("⏹")
-        self.tts_stop_btn.setObjectName("IconButton")
-        self.tts_stop_btn.setFixedWidth(38)
-        self.tts_stop_btn.setToolTip("Arrêter la lecture audio")
+        self.tts_stop_btn = tool_button("stop", "Arrêter la lecture audio")
         self.tts_stop_btn.setEnabled(False)
         self.tts_stop_btn.clicked.connect(self._tts_stop)
-        tts_row.addWidget(self.tts_stop_btn)
-
-        self.tts_next_btn = QPushButton("⏭")
-        self.tts_next_btn.setObjectName("IconButton")
-        self.tts_next_btn.setFixedWidth(38)
-        self.tts_next_btn.setToolTip("Phrase suivante")
+        self.tts_next_btn = tool_button("skip-forward", "Phrase suivante")
         self.tts_next_btn.clicked.connect(self._tts_next_sentence)
-        tts_row.addWidget(self.tts_next_btn)
+        self.tts_panel_btn = tool_button(
+            "list-text", "Afficher / masquer le panneau de surlignage phrase par phrase",
+            text="Suivi", checkable=True,
+        )
+        self.tts_panel_btn.toggled.connect(self._toggle_sentence_panel)
+        controls_row.addWidget(
+            tool_group(
+                self.tts_prev_btn, self.tts_play_btn, self.tts_stop_btn, self.tts_next_btn,
+                None, self.tts_panel_btn,
+            )
+        )
 
         self.tts_lang_combo = QComboBox()
         self.tts_lang_combo.addItem("Français", "fr")
@@ -414,39 +393,38 @@ class ReaderWidget(QWidget):
         self.tts_lang_combo.addItem("Toutes langues", "all")
         self.tts_lang_combo.setToolTip("Filtrer les voix système par langue")
         self.tts_lang_combo.currentIndexChanged.connect(self._populate_voices_for_lang)
-        tts_row.addWidget(self.tts_lang_combo)
 
         self.tts_voice_combo = QComboBox()
-        self.tts_voice_combo.setMinimumWidth(210)
-        self.tts_voice_combo.setMaximumWidth(340)
+        self.tts_voice_combo.setMaximumWidth(320)
         self.tts_voice_combo.setToolTip("Meilleure voix hors ligne détectée automatiquement (Piper > Speech Dispatcher > eSpeak)")
-        tts_row.addWidget(self.tts_voice_combo, 1)
 
-        self.tts_refresh_btn = QPushButton("↻")
-        self.tts_refresh_btn.setObjectName("IconButton")
-        self.tts_refresh_btn.setFixedWidth(36)
-        self.tts_refresh_btn.setToolTip("Actualiser la liste des voix locales")
+        self.tts_refresh_btn = tool_button("refresh", "Actualiser la liste des voix locales")
         self.tts_refresh_btn.clicked.connect(self._refresh_voices)
-        tts_row.addWidget(self.tts_refresh_btn)
 
         self.tts_speed_combo = QComboBox()
         for val in (0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0):
             self.tts_speed_combo.addItem(f"{val:g}×", val)
         self.tts_speed_combo.setCurrentIndex(2)
         self.tts_speed_combo.setToolTip("Vitesse de lecture audio")
-        tts_row.addWidget(self.tts_speed_combo)
-
-        self.tts_panel_btn = QPushButton("Suivi phrase")
-        self.tts_panel_btn.setCheckable(True)
-        self.tts_panel_btn.setToolTip("Afficher / masquer le panneau de surlignage phrase par phrase")
-        self.tts_panel_btn.toggled.connect(self._toggle_sentence_panel)
-        tts_row.addWidget(self.tts_panel_btn)
-
-        root.addWidget(flow_widget(tts_row))
+        # Listes déroulantes rétrécissables : en zone étroite le texte est tronqué plutôt que
+        # d'imposer sa largeur au lecteur (et donc à la fenêtre) ; largeur naturelle sinon
+        for combo, min_width in (
+            (self.layout_combo, 84), (self.theme_combo, 80),
+            (self.tts_voice_combo, 104), (self.tts_speed_combo, 60),
+        ):
+            combo.setMinimumWidth(min_width)
+        # La langue garde une largeur lisible ; c'est la liste des voix qui cède la place
+        self.tts_lang_combo.setFixedWidth(108)
+        self.tts_lang_combo.view().setMinimumWidth(150)
+        controls_row.addWidget(
+            tool_group(self.tts_lang_combo, self.tts_voice_combo, self.tts_refresh_btn, None, self.tts_speed_combo)
+        )
+        root.addWidget(flow_widget(controls_row))
 
         # Zone principale : TOC | (Lecteur EPUB / Panneau de suivi phrase par phrase)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.toc_list = QListWidget()
+        self.toc_list.setObjectName("TocList")
         self.toc_list.setMinimumWidth(150)
         self.toc_list.setMaximumWidth(320)
         self.toc_list.setWordWrap(True)
@@ -491,12 +469,7 @@ class ReaderWidget(QWidget):
         self.sentence_list.setWordWrap(True)
         self.sentence_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.sentence_list.setMinimumHeight(130)
-        self.sentence_list.setStyleSheet(
-            "QListWidget { background: #FCFBFA; border: 1px solid #D5DAE0; border-radius: 6px; padding: 4px; }"
-            "QListWidget::item { padding: 6px 10px; border-radius: 4px; margin-bottom: 2px; color: #1F2328; }"
-            "QListWidget::item:selected { background: #FEF08A; color: #181C22; font-weight: 600; }"
-            "QListWidget::item:hover { background: #F1F5F9; }"
-        )
+        self.sentence_list.setObjectName("SentenceList")
         self.sentence_list.itemClicked.connect(self._on_sentence_item_clicked)
         self.sentence_list.setVisible(False)
         self.reader_splitter.addWidget(self.sentence_list)
@@ -511,7 +484,7 @@ class ReaderWidget(QWidget):
             if HAS_WEBENGINE
             else "Moteur : QTextBrowser (mode de repli sécurisé sans Qt WebEngine)"
         )
-        self.status_label.setStyleSheet("color: #5E6570; font-size: 12px;")
+        self.status_label.setObjectName("StatusLine")
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
 
@@ -712,13 +685,16 @@ class ReaderWidget(QWidget):
 
     def _on_tts_state(self, state: str) -> None:
         if state == "playing":
-            self.tts_play_btn.setText("⏸ Pause")
+            self.tts_play_btn.setText("Pause")
+            set_button_icon(self.tts_play_btn, "pause", primary=True)
             self.tts_stop_btn.setEnabled(True)
         elif state == "paused":
-            self.tts_play_btn.setText("▶ Reprendre")
+            self.tts_play_btn.setText("Reprendre")
+            set_button_icon(self.tts_play_btn, "play", primary=True)
             self.tts_stop_btn.setEnabled(True)
         else:
-            self.tts_play_btn.setText("▶ Lire à voix haute")
+            self.tts_play_btn.setText("Lire")
+            set_button_icon(self.tts_play_btn, "play", primary=True)
             self.tts_stop_btn.setEnabled(False)
 
     def _on_tts_finished(self) -> None:
@@ -1172,5 +1148,6 @@ class ReaderWidget(QWidget):
 
     def _toggle_fullscreen(self) -> None:
         self._is_fullscreen = not self._is_fullscreen
-        self.fs_btn.setText("Quitter plein écran" if self._is_fullscreen else "Plein écran")
+        self.fs_btn.setToolTip("Quitter le plein écran" if self._is_fullscreen else "Plein écran")
+        set_button_icon(self.fs_btn, "minimize" if self._is_fullscreen else "maximize")
         self.fullscreen_toggled.emit(self._is_fullscreen)

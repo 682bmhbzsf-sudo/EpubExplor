@@ -1,3 +1,25 @@
+# EPUB Explorer 1.0.3 — Nouvelle interface
+
+**Date :** 2026-12-31  
+**Paquet Debian :** `epub-explorer_1.0.3_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour de la 1.0.2 (aucune migration de base, données utilisateur conservées) :
+
+- interface modernisée : icônes, contrôles harmonisés, barre du lecteur en groupes ;
+- le dock affiche le logo d'EPUB Explorer au lieu de celui de Python ;
+- les voix Piper de niveau « high » sont choisies par défaut.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.3_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
 # EPUB Explorer 1.0.2 — Lecture vocale fluide
 
 **Date :** 2026-12-31  

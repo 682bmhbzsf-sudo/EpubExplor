@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect width="256" height="256" rx="52" fill="#1F4E5F"/>
+  <!-- Outer book frame -->
+  <path d="M40 74h10v102h64c8 0 14 5 14 12 0-7 6-12 14-12h64V74h10v112h-74c-6 0-11 3-14 8-3-5-8-8-14-8H40V74z" fill="#F6F3EB"/>
+  <!-- Left open page -->
+  <path d="M56 70c22-10 48-8 68 5v103c-20-10-46-12-68-4V70z" fill="#F6F3EB"/>
+  <!-- Right open page -->
+  <path d="M200 70c-22-10-48-8-68 5v103c20-10 46-12 68-4V70z" fill="#F6F3EB"/>
+  <!-- Spine shadow line -->
+  <line x1="128" y1="74" x2="128" y2="179" stroke="#1F4E5F" stroke-width="5" stroke-linecap="round"/>
+  <!-- Magnifying glass on right page -->
+  <circle cx="164" cy="118" r="24" fill="#F6F3EB" stroke="#1F4E5F" stroke-width="9"/>
+  <line x1="181" y1="135" x2="203" y2="157" stroke="#1F4E5F" stroke-width="10" stroke-linecap="round"/>
+</svg>

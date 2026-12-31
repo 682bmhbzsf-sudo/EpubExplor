@@ -33,7 +33,7 @@ class FavoritesView(QWidget):
         layout.setSpacing(12)
 
         header = QLabel("Favoris")
-        header.setStyleSheet("font-size: 20px; font-weight: 700;")
+        header.setProperty("role", "h1")
         layout.addWidget(header)
 
         self.list_widget = QListWidget()
