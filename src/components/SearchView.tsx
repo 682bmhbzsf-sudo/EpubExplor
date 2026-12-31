@@ -6,7 +6,8 @@ import type {BookRecord, OccurrenceItem, SearchEngineMode, SearchHit, SearchMode
 interface SearchViewProps {
   books: BookRecord[];
   languages: string[];
-  onOpenChapter: (bookId: number, chapterId: number, highlightQuery: string) => void;
+  /** occurrenceIndex : occurrence affichée dans la carte (0-based), pour positionner le lecteur. */
+  onOpenChapter: (bookId: number, chapterId: number, highlightQuery: string, occurrenceIndex?: number) => void;
   onFavoriteAdded: () => void;
 }
 
@@ -187,7 +188,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
   const totalPages = response ? Math.max(1, Math.ceil(response.total_results / response.page_size)) : 1;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="@container mx-auto max-w-5xl space-y-6">
       <div className="space-y-1">
         <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900">
           Recherche plein texte
@@ -198,7 +199,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="flex flex-col gap-3 @lg:flex-row">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -260,7 +261,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @4xl:grid-cols-4">
           <select
             value={bookId ?? ''}
             onChange={(e) => setBookId(e.target.value ? Number(e.target.value) : null)}
@@ -470,7 +471,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => onOpenChapter(hit.book_id, hit.chapter_id, query)}
+                        onClick={() => onOpenChapter(hit.book_id, hit.chapter_id, query, occState ? occState.index : 0)}
                         className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
@@ -553,7 +554,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
       {!response && !error && (
         <div className="rounded-xl border border-slate-200 bg-white p-6">
           <h2 className="text-sm font-semibold text-slate-900">Syntaxe prise en charge</h2>
-          <dl className="mt-3 grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
+          <dl className="mt-3 grid grid-cols-1 gap-x-8 gap-y-3 text-sm @xl:grid-cols-2">
             <div>
               <dt className="font-mono text-xs text-[#1F4E5F]">pierre sèche</dt>
               <dd className="text-xs text-slate-600">Mode « Expression exacte » pour une suite de mots précise.</dd>

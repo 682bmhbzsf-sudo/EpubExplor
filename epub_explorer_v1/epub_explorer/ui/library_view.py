@@ -22,6 +22,11 @@ from PySide6.QtWidgets import (
 
 from ..database import DatabaseManager
 from ..indexer import LibraryIndexer
+from .flow_layout import FlowLayout, flow_widget
+
+# Colonnes secondaires masquées automatiquement quand la zone Bibliothèque est étroite
+_SECONDARY_COLUMNS = (2, 3, 4, 5)
+_COMPACT_WIDTH = 560
 
 
 class LibraryView(QWidget):
@@ -47,7 +52,7 @@ class LibraryView(QWidget):
         header.setStyleSheet("font-size: 20px; font-weight: 700;")
         layout.addWidget(header)
 
-        filters = QHBoxLayout()
+        filters = FlowLayout()
         self.title_input = QLineEdit()
         self.title_input.setPlaceholderText("Filtrer par titre…")
         self.title_input.textChanged.connect(self.refresh)
@@ -58,10 +63,21 @@ class LibraryView(QWidget):
         self.author_input.textChanged.connect(self.refresh)
         filters.addWidget(self.author_input)
 
+        # Bouton visible uniquement en zone étroite : affiche / masque les filtres secondaires
+        self.filters_toggle_btn = QPushButton("Filtres ▾")
+        self.filters_toggle_btn.setCheckable(True)
+        self.filters_toggle_btn.setToolTip("Afficher les filtres langue, étagère, tri, volume, dossier et doublons")
+        self.filters_toggle_btn.toggled.connect(self._apply_filters_visibility)
+        self.filters_toggle_btn.setVisible(False)
+        filters.addWidget(self.filters_toggle_btn)
+        layout.addWidget(flow_widget(filters))
+
+        # Filtres secondaires (langue, étagère, tri, volume, dossier, doublons)
+        loc_filters = FlowLayout()
         self.lang_combo = QComboBox()
         self.lang_combo.addItem("Toutes les langues", "")
         self.lang_combo.currentIndexChanged.connect(self.refresh)
-        filters.addWidget(self.lang_combo)
+        loc_filters.addWidget(self.lang_combo)
 
         self.shelf_combo = QComboBox()
         self.shelf_combo.addItem("Tous", "all")
@@ -72,7 +88,7 @@ class LibraryView(QWidget):
         self.shelf_combo.addItem("Non lus", "unread")
         self.shelf_combo.addItem("Ajoutés récemment", "recently_added")
         self.shelf_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
-        filters.addWidget(self.shelf_combo)
+        loc_filters.addWidget(self.shelf_combo)
 
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Tri : Titre", "title")
@@ -80,10 +96,8 @@ class LibraryView(QWidget):
         self.sort_combo.addItem("Tri : Mots", "word_count")
         self.sort_combo.addItem("Tri : Indexé récemment", "last_indexed")
         self.sort_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
-        filters.addWidget(self.sort_combo)
-        layout.addLayout(filters)
+        loc_filters.addWidget(self.sort_combo)
 
-        loc_filters = QHBoxLayout()
         self.volume_combo = QComboBox()
         self.volume_combo.addItem("Tous les disques / volumes", "")
         self.volume_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
@@ -97,7 +111,11 @@ class LibraryView(QWidget):
         self.duplicates_checkbox = QCheckBox("Doublons uniquement")
         self.duplicates_checkbox.toggled.connect(self._reset_page_and_refresh)
         loc_filters.addWidget(self.duplicates_checkbox)
-        layout.addLayout(loc_filters)
+        self._advanced_filters = flow_widget(loc_filters)
+        layout.addWidget(self._advanced_filters)
+        for combo in (self.volume_combo, self.folder_combo):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(18)
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Titre", "Auteur(s)", "Langue", "Chapitres", "Mots", "Emplacements"])
@@ -108,21 +126,28 @@ class LibraryView(QWidget):
         self.table.doubleClicked.connect(self._open_selected)
         layout.addWidget(self.table, 1)
 
-        actions = QHBoxLayout()
+        actions = FlowLayout()
         open_btn = QPushButton("Ouvrir dans le lecteur")
+        self._action_labels = []  # (bouton, libellé complet, libellé compact)
+        self._action_labels.append((open_btn, "Ouvrir dans le lecteur", "Ouvrir"))
         open_btn.setObjectName("PrimaryButton")
         open_btn.clicked.connect(self._open_selected)
         actions.addWidget(open_btn)
 
         finish_btn = QPushButton("Marquer terminé / En cours")
+        finish_btn.setToolTip("Marquer terminé / En cours")
+        self._action_labels.append((finish_btn, "Marquer terminé / En cours", "Terminé / En cours"))
         finish_btn.clicked.connect(self._toggle_finished_selected)
         actions.addWidget(finish_btn)
 
         reindex_btn = QPushButton("Réindexer ce livre")
+        self._action_labels.append((reindex_btn, "Réindexer ce livre", "Réindexer"))
         reindex_btn.clicked.connect(self._reindex_selected)
         actions.addWidget(reindex_btn)
 
         remove_btn = QPushButton("Retirer de la base")
+        remove_btn.setToolTip("Retirer de la base")
+        self._action_labels.append((remove_btn, "Retirer de la base", "Retirer"))
         remove_btn.clicked.connect(self._remove_selected)
         actions.addWidget(remove_btn)
         actions.addStretch(1)
@@ -135,7 +160,34 @@ class LibraryView(QWidget):
         self.next_btn = QPushButton("Suivant")
         self.next_btn.clicked.connect(lambda: self._change_page(1))
         actions.addWidget(self.next_btn)
-        layout.addLayout(actions)
+        layout.addWidget(flow_widget(actions))
+        self._compact = False
+
+    def resizeEvent(self, event: object) -> None:  # type: ignore[override]
+        super().resizeEvent(event)  # type: ignore[arg-type]
+        compact = self.width() < _COMPACT_WIDTH
+        if compact != self._compact:
+            self._compact = compact
+            for col in _SECONDARY_COLUMNS:
+                self.table.setColumnHidden(col, compact)
+            # Zone étroite : Titre et Auteur(s) se partagent la largeur, numéros de ligne masqués
+            self.table.horizontalHeader().setSectionResizeMode(
+                1, QHeaderView.ResizeMode.Stretch if compact else QHeaderView.ResizeMode.ResizeToContents
+            )
+            self.table.verticalHeader().setVisible(not compact)
+            for btn, full, short in self._action_labels:
+                btn.setText(short if compact else full)
+            self.prev_btn.setText("◀" if compact else "Précédent")
+            self.next_btn.setText("▶" if compact else "Suivant")
+            self.filters_toggle_btn.setVisible(compact)
+            margin = 10 if compact else 20
+            self.layout().setContentsMargins(margin, margin, margin, margin)
+            self._apply_filters_visibility()
+
+    def _apply_filters_visibility(self, *_args: object) -> None:
+        # En zone large, les filtres secondaires sont toujours affichés (comportement d'origine)
+        self._advanced_filters.setVisible(not self._compact or self.filters_toggle_btn.isChecked())
+        self.filters_toggle_btn.setText("Filtres ▴" if self.filters_toggle_btn.isChecked() else "Filtres ▾")
 
     def _reset_page_and_refresh(self) -> None:
         self._page = 1

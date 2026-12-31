@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {api} from '../api';
 import {splitSentences} from '../lib/sentences';
+import {OCCURRENCE_ANCHOR_ID, tagOccurrenceMark} from '../lib/workspaceLayout';
 import {
   WebSpeechEngine,
   cleanVoiceName,
@@ -36,6 +37,12 @@ interface ReaderViewProps {
   initialBookId: number | null;
   initialChapterId: number | null;
   initialHighlight: string;
+  /** Index (0-based) de l'occurrence à afficher à l'ouverture depuis un résultat de recherche. */
+  initialOccurrence?: number | null;
+  /** Change à chaque demande d'ouverture, même pour un chapitre identique. */
+  openRequestId?: number;
+  /** Intégré à l'espace de travail à trois zones : occupe toute la hauteur de sa zone. */
+  embedded?: boolean;
   onFavoriteAdded: () => void;
   onHistoryUpdated: () => void;
 }
@@ -118,6 +125,9 @@ export function ReaderView({
   initialBookId,
   initialChapterId,
   initialHighlight,
+  initialOccurrence = null,
+  openRequestId = 0,
+  embedded = false,
   onFavoriteAdded,
   onHistoryUpdated,
 }: ReaderViewProps) {
@@ -135,6 +145,9 @@ export function ReaderView({
   const [error, setError] = useState<string | null>(null);
   const [favSaved, setFavSaved] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
+  // Occurrence ciblée à l'ouverture depuis un résultat (positionnement par fragment #ee-occ)
+  const [targetOccurrence, setTargetOccurrence] = useState<{chapterId: number; index: number} | null>(null);
+  const [frameUrl, setFrameUrl] = useState<string | null>(null);
 
   // État TTS Web Speech API (repris de LibreLector)
   const ttsEngineRef = useRef<WebSpeechEngine | null>(null);
@@ -256,16 +269,6 @@ export function ReaderView({
     }
   }, [activeSentenceIndex, viewMode]);
 
-  useEffect(() => {
-    if (initialBookId !== null) {
-      setActiveBookId(initialBookId);
-    }
-  }, [initialBookId]);
-
-  useEffect(() => {
-    setHighlight(initialHighlight);
-    setSearchInput(initialHighlight);
-  }, [initialHighlight]);
 
   const currentIdx = useMemo(() => {
     if (!payload) return -1;
@@ -388,12 +391,23 @@ export function ReaderView({
     }
   }
 
+  // Ouverture demandée par le parent (bibliothèque, résultat, favori, historique).
+  // Un seul chargement par demande, y compris pour un chapitre déjà affiché (openRequestId change),
+  // ce qui permet au lecteur de rester monté en permanence dans l'espace de travail à trois zones.
   useEffect(() => {
-    if (activeBookId !== null) {
-      void loadChapter(activeBookId, initialChapterId ?? undefined, initialHighlight);
-    }
+    const bookId = initialBookId ?? activeBookId;
+    if (bookId === null) return;
+    setActiveBookId(bookId);
+    setHighlight(initialHighlight);
+    setSearchInput(initialHighlight);
+    setTargetOccurrence(
+      initialBookId !== null && initialChapterId !== null && initialHighlight
+        ? {chapterId: initialChapterId, index: initialOccurrence ?? 0}
+        : null,
+    );
+    void loadChapter(bookId, initialChapterId ?? undefined, initialHighlight);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBookId, initialChapterId]);
+  }, [initialBookId, initialChapterId, initialHighlight, openRequestId]);
 
   const effectiveLayout: 'fixed' | 'reflowable' =
     layoutMode === 'original'
@@ -404,11 +418,19 @@ export function ReaderView({
           ? 'fixed'
           : 'reflowable';
 
+  // L'occurrence ciblée ne s'applique qu'au chapitre demandé (pas aux chapitres consultés ensuite)
+  const occurrenceIndex =
+    payload && targetOccurrence && targetOccurrence.chapterId === payload.active_chapter.id
+      ? targetOccurrence.index
+      : null;
+
   const srcDoc = useMemo(() => {
     if (!payload) return '';
     if (payload.rendered_body_html) {
       return buildSandboxedSrcDoc(
-        payload.rendered_body_html,
+        occurrenceIndex !== null
+          ? tagOccurrenceMark(payload.rendered_body_html, occurrenceIndex)
+          : payload.rendered_body_html,
         payload.rendered_css || '',
         payload.rendered_reader_css || '',
         payload.rendered_body_attrs || '',
@@ -430,7 +452,20 @@ export function ReaderView({
       theme,
       'reflowable',
     );
-  }, [payload, fontSize, theme, effectiveLayout]);
+  }, [payload, fontSize, theme, effectiveLayout, occurrenceIndex]);
+
+  // Positionnement sur le passage : document servi par URL blob: + fragment #ee-occ (aucun script
+  // dans l'iframe, sandbox et CSP inchangés). Sans occurrence ciblée, rendu srcDoc d'origine.
+  useEffect(() => {
+    if (occurrenceIndex === null || !srcDoc.includes(`id="${OCCURRENCE_ANCHOR_ID}"`)) {
+      setFrameUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([srcDoc], {type: 'text/html'}));
+    setFrameUrl(`${url}#${OCCURRENCE_ANCHOR_ID}`);
+    return () => URL.revokeObjectURL(url);
+    // payload : chaque nouvelle ouverture (même chapitre) recrée l'URL et repositionne sur le passage
+  }, [srcDoc, occurrenceIndex, payload]);
 
   function handleSearchInChapter(e: FormEvent) {
     e.preventDefault();
@@ -483,7 +518,9 @@ export function ReaderView({
       className={
         fullscreen
           ? 'fixed inset-0 z-50 flex flex-col bg-[#F5F6F8] p-4'
-          : 'mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-2.5'
+          : embedded
+            ? '@container flex h-full min-h-0 flex-col gap-2.5'
+            : 'mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-2.5'
       }
     >
       {/* Barre principale de lecture */}
@@ -496,7 +533,7 @@ export function ReaderView({
             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             {tocVisible ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">Sommaire</span>
+            <span className="hidden @3xl:inline">Sommaire</span>
           </button>
 
           <select
@@ -505,10 +542,16 @@ export function ReaderView({
               stopTts();
               const id = Number(e.target.value);
               setActiveBookId(id);
+              setTargetOccurrence(null);
               void loadChapter(id, undefined, '');
             }}
             className="max-w-[260px] truncate rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-[#1F4E5F] focus:outline-none"
           >
+            {activeBookId === null && (
+              <option value="" disabled>
+                Choisir un livre…
+              </option>
+            )}
             {books.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.title}
@@ -516,7 +559,7 @@ export function ReaderView({
             ))}
           </select>
 
-          <form onSubmit={handleSearchInChapter} className="relative hidden sm:block">
+          <form onSubmit={handleSearchInChapter} className="relative hidden @sm:block">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -791,11 +834,11 @@ export function ReaderView({
 
       <div
         className={`grid min-h-0 flex-1 grid-cols-1 gap-3 ${
-          tocVisible ? 'lg:grid-cols-[260px_1fr]' : 'lg:grid-cols-1'
+          tocVisible ? 'grid-rows-[auto_minmax(0,1fr)] @3xl:grid-cols-[240px_1fr] @3xl:grid-rows-1' : '@3xl:grid-cols-1'
         }`}
       >
         {tocVisible && (
-        <aside className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white">
+        <aside className="flex max-h-44 min-h-0 flex-col rounded-xl border border-slate-200 bg-white @3xl:max-h-none">
           <div className="border-b border-slate-100 px-4 py-3 text-xs font-semibold text-slate-700">
             Table des matières
           </div>
@@ -873,7 +916,7 @@ export function ReaderView({
                   scheduleSavePosition(activeBookId, payload.active_chapter.id, el.scrollTop / maxScroll);
                 }
               }}
-              className={`h-full overflow-y-auto px-6 py-8 sm:px-10 ${audioSurfaceClass}`}
+              className={`h-full overflow-y-auto px-6 py-8 @xl:px-10 ${audioSurfaceClass}`}
             >
               <div className="mx-auto max-w-3xl space-y-2">
                 <h2 className="mb-4 text-lg font-semibold">
@@ -918,9 +961,11 @@ export function ReaderView({
             </div>
           ) : (
             <iframe
+              key={frameUrl ?? 'srcdoc'}
               title={payload?.active_chapter.chapter_title ?? 'Lecteur EPUB sécurisé'}
               sandbox=""
-              srcDoc={srcDoc}
+              data-testid="reader-frame"
+              {...(frameUrl ? {src: frameUrl} : {srcDoc})}
               className="h-full w-full border-0"
             />
           )}

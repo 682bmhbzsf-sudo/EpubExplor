@@ -16,6 +16,7 @@ import html as html_lib
 import mimetypes
 import posixpath
 import re
+import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -88,6 +89,206 @@ _HIGHLIGHT_TOKEN_RE = re.compile(
     r"(<style\b[^>]*>.*?</style\s*>|<script\b[^>]*>.*?</script\s*>|<title\b[^>]*>.*?</title\s*>|<!--.*?-->|<[^>]+>)",
     re.IGNORECASE | re.DOTALL,
 )
+
+# ── Surlignage insensible aux accents (aligné sur FTS5 unicode61 remove_diacritics 2) ──────────
+#
+# Principe : le HTML est découpé en balises (jamais modifiées) et en nœuds texte. Chaque caractère
+# visible est décodé (entités `&eacute;`, `&#233;`…), replié (NFD sans diacritiques + minuscules)
+# et conserve l'intervalle exact qu'il occupe dans le HTML source. La recherche se fait sur des
+# jetons alphanumériques comme FTS5 ; les correspondances sont ensuite reprojetées sur le texte
+# d'origine, et seuls des `<mark>` sont insérés autour de fragments du document source.
+
+_HL_ENTITY_RE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_HL_TAG_NAME_RE = re.compile(r"<\s*(/?)\s*([A-Za-z][A-Za-z0-9:_-]*)")
+_HL_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_HL_BOOLEAN_OP_RE = re.compile(r"(?:^|\s)(?:AND|OR|NOT)(?:\s|$)")
+# Balises « en ligne » : elles ne coupent pas un mot (`lib<em>er</em>té`).
+_HL_INLINE_TAGS = {
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins",
+    "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
+}
+# Sous-arbres dont le texte n'est jamais surligné (balisage non HTML).
+_HL_SKIP_SUBTREE_TAGS = {"svg", "math"}
+_HL_FOLD_CACHE: Dict[str, str] = {}
+
+
+def _hl_fold_char(ch: str) -> str:
+    """Replie un caractère comme FTS5 remove_diacritics 2 : NFD, retrait des diacritiques, minuscule.
+
+    Les ligatures (œ, æ, ﬁ) et ß ne sont volontairement PAS dépliées : FTS5 unicode61 ne les
+    rapproche pas non plus, et surligner ce que la recherche ne trouve pas serait incohérent.
+    """
+    folded = _HL_FOLD_CACHE.get(ch)
+    if folded is None:
+        decomposed = unicodedata.normalize("NFD", ch)
+        folded = "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+        _HL_FOLD_CACHE[ch] = folded
+    return folded
+
+
+def extract_highlight_phrases(query: str) -> List[List[str]]:
+    """Transforme la requête en phrases à surligner (listes de jetons repliés), comme FTS5.
+
+    Réutilise `compile_fts_query` : mots isolés, expressions entre guillemets, exclusions `-mot`
+    et opérandes de `NOT` ignorés (mode booléen détecté si AND/OR/NOT apparaissent en majuscules).
+    """
+    from .search_engine import compile_fts_query  # import local : évite tout cycle à l'import
+
+    # NFC : une requête saisie en forme décomposée (e + U+0301) ne doit pas être coupée en morceaux
+    cleaned = unicodedata.normalize("NFC", query or "").strip()
+    if not cleaned:
+        return []
+    mode = "boolean" if _HL_BOOLEAN_OP_RE.search(cleaned) else "all"
+    _expr, terms = compile_fts_query(cleaned, mode)
+    if not terms and cleaned.count('"') % 2 == 1:
+        # Guillemet non fermé : se rabattre sur la requête sans guillemets
+        _expr, terms = compile_fts_query(cleaned.replace('"', " "), "all")
+
+    phrases: List[List[str]] = []
+    seen: Set[Tuple[str, ...]] = set()
+    for term in terms:
+        folded = "".join(_hl_fold_char(c) for c in term)
+        tokens = _HL_WORD_RE.findall(folded)
+        key = tuple(tokens)
+        if not tokens or key in seen or len("".join(tokens)) < 2:
+            continue
+        seen.add(key)
+        phrases.append(tokens)
+    return phrases
+
+
+def highlight_query_in_html(body_html: str, query: str, mark_open: str = "<mark>", mark_close: str = "</mark>") -> str:
+    """Surligne les occurrences de `query` dans les nœuds texte de `body_html` sans altérer le balisage.
+
+    - insensible aux accents et à la casse (`liberte` ↔ `liberté`, `ete` ↔ `été`, `garcon` ↔ `garçon`) ;
+    - caractères combinés (`e` + U+0301) et entités HTML pris en compte, positions exactes conservées ;
+    - limites de mots respectées (`ete` ne surligne pas `completement`) ;
+    - jamais dans les balises, attributs, <style>, <script>, <title>, commentaires, SVG ou MathML ;
+    - le terme recherché n'est jamais injecté : seules les balises `mark_open`/`mark_close` sont ajoutées.
+    """
+    if not body_html or not query or not query.strip():
+        return body_html
+    phrases = extract_highlight_phrases(query)
+    if not phrases:
+        return body_html
+
+    parts = _HIGHLIGHT_TOKEN_RE.split(body_html)
+
+    # 1. Flux normalisé : chaque caractère replié pointe vers l'unité source (début, fin) dans body_html.
+    unit_start: List[int] = []
+    unit_end: List[int] = []
+    unit_combining: List[bool] = []
+    norm_chars: List[str] = []
+    norm_unit: List[int] = []  # -1 = séparateur virtuel (balise bloc, contenu ignoré)
+    segments: List[Tuple[int, int]] = []  # nœuds texte surlignables (début, fin) dans body_html
+
+    def _add_separator() -> None:
+        if norm_chars and norm_chars[-1] != " ":
+            norm_chars.append(" ")
+            norm_unit.append(-1)
+
+    offset = 0
+    skip_depth = 0
+    for idx, part in enumerate(parts):
+        part_start = offset
+        offset += len(part)
+        if not part:
+            continue
+        if idx % 2 == 1:  # balise ou bloc protégé
+            m = _HL_TAG_NAME_RE.match(part)
+            name = m.group(2).lower() if m else ""
+            if name in _HL_SKIP_SUBTREE_TAGS and not part.rstrip().endswith("/>"):
+                skip_depth += -1 if m and m.group(1) else 1
+                skip_depth = max(0, skip_depth)
+            if name not in _HL_INLINE_TAGS:
+                _add_separator()
+            continue
+        if skip_depth > 0:
+            _add_separator()
+            continue
+        segments.append((part_start, offset))
+        pos = 0
+        length = len(part)
+        while pos < length:
+            ch = part[pos]
+            raw_len = 1
+            decoded = ch
+            if ch == "&":
+                em = _HL_ENTITY_RE.match(part, pos)
+                if em:
+                    candidate = html_lib.unescape(em.group(0))
+                    if candidate != em.group(0):
+                        decoded = candidate
+                        raw_len = len(em.group(0))
+            unit = len(unit_start)
+            unit_start.append(part_start + pos)
+            unit_end.append(part_start + pos + raw_len)
+            unit_combining.append(len(decoded) == 1 and unicodedata.combining(decoded) != 0)
+            for dch in decoded:
+                for fch in _hl_fold_char(dch):
+                    norm_chars.append(fch)
+                    norm_unit.append(unit)
+            pos += raw_len
+
+    if not segments:
+        return body_html
+    norm_text = "".join(norm_chars)
+
+    # 2. Jetons alphanumériques (équivalent tokenizer unicode61) avec leurs bornes dans le flux.
+    tokens = [(m.group(0), m.start(), m.end()) for m in _HL_WORD_RE.finditer(norm_text)]
+    by_first: Dict[str, List[List[str]]] = {}
+    for phrase in phrases:
+        by_first.setdefault(phrase[0], []).append(phrase)
+
+    raw_spans: List[Tuple[int, int]] = []
+    n_units = len(unit_start)
+    for i, (tok, t_start, _t_end) in enumerate(tokens):
+        candidates = by_first.get(tok)
+        if not candidates:
+            continue
+        for phrase in candidates:
+            k = len(phrase)
+            if i + k > len(tokens) or any(tokens[i + j][0] != phrase[j] for j in range(1, k)):
+                continue
+            first_unit = norm_unit[t_start]
+            last_unit = norm_unit[tokens[i + k - 1][2] - 1]
+            if first_unit < 0 or last_unit < 0:
+                continue
+            # Inclure les diacritiques combinants qui suivent (e + U+0301) pour ne pas les isoler.
+            while last_unit + 1 < n_units and unit_combining[last_unit + 1] and unit_end[last_unit] == unit_start[last_unit + 1]:
+                last_unit += 1
+            raw_spans.append((unit_start[first_unit], unit_end[last_unit]))
+
+    if not raw_spans:
+        return body_html
+
+    raw_spans.sort()
+    merged: List[Tuple[int, int]] = []
+    for s, e in raw_spans:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    # 3. Reconstruction : on n'insère des <mark> qu'à l'intérieur des nœuds texte (jamais à cheval sur une balise).
+    out: List[str] = []
+    cursor = 0
+    span_idx = 0
+    for seg_start, seg_end in segments:
+        while span_idx < len(merged) and merged[span_idx][1] <= seg_start:
+            span_idx += 1
+        j = span_idx
+        while j < len(merged) and merged[j][0] < seg_end:
+            s = max(merged[j][0], seg_start)
+            e = min(merged[j][1], seg_end)
+            piece = body_html[s:e]
+            if piece.strip():
+                out.append(body_html[cursor:s])
+                out.append(mark_open + piece + mark_close)
+                cursor = e
+            j += 1
+    out.append(body_html[cursor:])
+    return "".join(out)
 
 _SAFE_FONT_MIMES = {
     "font/woff2",
@@ -880,13 +1081,9 @@ class EpubReaderService:
         return lower_map.get(joined.lower())
 
     def _highlight_term_in_html(self, body_html: str, query: str) -> str:
-        """Applique une surbrillance sur les nœuds texte visibles uniquement (ignore <style>/<script>/<title>/balises)."""
-        term = query.strip('"').strip()
-        if len(term) < 2:
-            return body_html
-        escaped_re = re.compile(re.escape(term), re.IGNORECASE)
-        parts = _HIGHLIGHT_TOKEN_RE.split(body_html)
-        for i in range(0, len(parts), 2):
-            if parts[i]:
-                parts[i] = escaped_re.sub(lambda m: f"<mark>{m.group(0)}</mark>", parts[i])
-        return "".join(parts)
+        """Applique une surbrillance sur les nœuds texte visibles uniquement (ignore <style>/<script>/<title>/balises).
+
+        Insensible aux accents et à la casse, aligné sur la tokenisation FTS5 `unicode61 remove_diacritics 2` :
+        voir `highlight_query_in_html`.
+        """
+        return highlight_query_in_html(body_html, query)

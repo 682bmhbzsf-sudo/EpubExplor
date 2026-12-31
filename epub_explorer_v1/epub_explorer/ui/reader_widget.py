@@ -38,6 +38,9 @@ from PySide6.QtWidgets import (
 
 from ..database import DatabaseManager
 from ..reader_service import EpubReaderService
+from ..search_engine import compile_fts_query
+from ..text_processor import find_chapter_occurrences
+from .flow_layout import FlowLayout, flow_widget
 from ..tts_engine import (
     LocalTTSPlayer,
     Sentence,
@@ -264,6 +267,9 @@ class ReaderWidget(QWidget):
         self._current_position: float = 0.0
         self._pending_restore_position: Optional[float] = None
         self._suppress_position_save: bool = False
+        # Occurrence à afficher après chargement (ouverture depuis un résultat) : (chapter_id, index 0-based)
+        self._pending_reveal: Optional[Tuple[int, int]] = None
+        self._page_loading: bool = False
         self._last_saved_position_key: Optional[Tuple[int, int, int]] = None
         self._position_save_timer = QTimer(self)
         self._position_save_timer.setSingleShot(True)
@@ -284,12 +290,12 @@ class ReaderWidget(QWidget):
         root.setSpacing(6)
 
         # Ligne 1 : Titre tronqué proprement + recherche + favori + plein écran
-        header_row = QHBoxLayout()
-        header_row.setSpacing(8)
+        # Titre sur sa propre ligne, puis barres d'outils en flux (passage à la ligne en zone étroite)
+        header_row = FlowLayout(spacing=8)
 
         self.title_label = _ElidedLabel("Aucun livre ouvert")
         self.title_label.setStyleSheet("font-size: 15px; font-weight: 600; color: #181C22;")
-        header_row.addWidget(self.title_label, 1)
+        root.addWidget(self.title_label)
 
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Rechercher dans le livre…")
@@ -305,10 +311,10 @@ class ReaderWidget(QWidget):
         self.fs_btn = QPushButton("Plein écran")
         self.fs_btn.clicked.connect(self._toggle_fullscreen)
         header_row.addWidget(self.fs_btn)
-        root.addLayout(header_row)
+        root.addWidget(flow_widget(header_row))
 
         # Ligne 2 : Navigation + Mise en page + Taille/Zoom + Thème
-        controls_row = QHBoxLayout()
+        controls_row = FlowLayout()
         controls_row.setSpacing(6)
 
         self.prev_btn = QPushButton("Précédent")
@@ -366,10 +372,10 @@ class ReaderWidget(QWidget):
         controls_row.addWidget(self.theme_combo)
 
         controls_row.addStretch(1)
-        root.addLayout(controls_row)
+        root.addWidget(flow_widget(controls_row))
 
         # Ligne 3 : Barre de lecture audio hors ligne (inspirée de LibreLector)
-        tts_row = QHBoxLayout()
+        tts_row = FlowLayout()
         tts_row.setSpacing(6)
 
         self.tts_prev_btn = QPushButton("⏮")
@@ -436,12 +442,12 @@ class ReaderWidget(QWidget):
         self.tts_panel_btn.toggled.connect(self._toggle_sentence_panel)
         tts_row.addWidget(self.tts_panel_btn)
 
-        root.addLayout(tts_row)
+        root.addWidget(flow_widget(tts_row))
 
         # Zone principale : TOC | (Lecteur EPUB / Panneau de suivi phrase par phrase)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.toc_list = QListWidget()
-        self.toc_list.setMinimumWidth(200)
+        self.toc_list.setMinimumWidth(150)
         self.toc_list.setMaximumWidth(320)
         self.toc_list.setWordWrap(True)
         self.toc_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -506,6 +512,7 @@ class ReaderWidget(QWidget):
             else "Moteur : QTextBrowser (mode de repli sécurisé sans Qt WebEngine)"
         )
         self.status_label.setStyleSheet("color: #5E6570; font-size: 12px;")
+        self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
 
     # ── Voix TTS locales ──────────────────────────────────────────────────────
@@ -773,7 +780,70 @@ class ReaderWidget(QWidget):
             self._current_position = max(0.0, min(1.0, float(value) / float(max_val)))
             self._schedule_position_save()
 
+    def reveal_occurrence(self, book_id: int, chapter_id: int, occurrence_index: int = 0) -> None:
+        """Positionne le lecteur sur la N-ième occurrence de la recherche courante dans le chapitre.
+
+        Appelé depuis la zone Résultats : si le chapitre est en cours de chargement, l'affichage
+        est différé à la fin du chargement (et prend alors le pas sur la restauration de position).
+        """
+        if self._book_id is None or int(book_id) != int(self._book_id):
+            return
+        if self._current_chapter_id != int(chapter_id):
+            return  # le lecteur affiche un autre chapitre : ne pas le déplacer
+        self._pending_reveal = (int(chapter_id), max(0, int(occurrence_index)))
+        if not self._page_loading:
+            self._apply_pending_reveal()
+
+    def _apply_pending_reveal(self) -> bool:
+        pending = self._pending_reveal
+        if pending is None or pending[0] != self._current_chapter_id:
+            return False
+        self._pending_reveal = None
+        chapter_id, occ_idx = pending
+        if not self._highlight_query:
+            return False
+        full = self.db.get_chapter(chapter_id)
+        text = str((full or {}).get("extracted_text") or "")
+        _expr, terms = compile_fts_query(self._highlight_query, "all")
+        occurrences = find_chapter_occurrences(text, terms)
+        if not occurrences:
+            return False
+        occ_idx = min(occ_idx, len(occurrences) - 1)
+        target = " ".join(str(occurrences[occ_idx]["matched_text"]).split())
+        if not target:
+            return False
+        # Rang de cette forme exacte parmi les occurrences précédentes (findText avance d'un résultat par appel)
+        rank = sum(
+            1
+            for occ in occurrences[:occ_idx]
+            if " ".join(str(occ["matched_text"]).split()).casefold() == target.casefold()
+        )
+        if self.web_view is not None:
+            self.web_view.findText("")
+            for _ in range(rank + 1):
+                self.web_view.findText(target)
+        elif self.text_browser is not None:
+            doc = self.text_browser.document()
+            cursor = QTextCursor(doc)
+            for _ in range(rank + 1):
+                found = doc.find(target, cursor)
+                if found.isNull():
+                    break
+                cursor = found
+            if not cursor.isNull() and cursor.hasSelection():
+                self.text_browser.setTextCursor(cursor)
+                self.text_browser.ensureCursorVisible()
+        return True
+
     def _apply_pending_restore_position(self) -> None:
+        if self._pending_reveal is not None and self._pending_reveal[0] == self._current_chapter_id:
+            # Ouverture depuis un résultat : le passage recherché prime sur la position sauvegardée
+            self._pending_restore_position = None
+            try:
+                self._apply_pending_reveal()
+            finally:
+                self._suppress_position_save = False
+            return
         pos = self._pending_restore_position
         self._pending_restore_position = None
         if pos is None or pos <= 0.0:
@@ -827,6 +897,7 @@ class ReaderWidget(QWidget):
     ) -> None:
         self._flush_reading_position(force=True)
         self._tts_stop()
+        self._pending_reveal = None
         book = self.db.get_book_by_id(book_id)
         if not book:
             QMessageBox.warning(self, "Livre introuvable", "Ce livre n'existe plus dans la base.")
@@ -911,6 +982,7 @@ class ReaderWidget(QWidget):
                 )
                 encoded_href = urllib.parse.quote(source_href.lstrip("/"), safe="/")
                 target_url = QUrl(f"{EPUB_SCHEME_STR}://book-{self._book_id}/{encoded_href}")
+                self._page_loading = True
                 self.web_view.load(target_url)
                 self.prev_btn.setEnabled(self._active_chapter_index > 0)
                 self.next_btn.setEnabled(self._active_chapter_index < len(self._chapters) - 1)
@@ -946,6 +1018,7 @@ class ReaderWidget(QWidget):
             )
 
         if self.web_view is not None:
+            self._page_loading = True
             self.web_view.setHtml(document_html, QUrl("about:blank"))
         elif self.text_browser is not None:
             self.text_browser.setHtml(document_html)
@@ -959,6 +1032,7 @@ class ReaderWidget(QWidget):
             self._tts_start_at(0)
 
     def _on_load_finished(self, ok: bool) -> None:
+        self._page_loading = False
         if not ok:
             self._suppress_position_save = False
             return

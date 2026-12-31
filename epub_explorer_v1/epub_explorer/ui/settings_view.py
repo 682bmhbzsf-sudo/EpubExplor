@@ -135,7 +135,7 @@ class SettingsView(QWidget):
         backend = create_default_semantic_backend(
             self.db,
             model_name=self.config.semantic_model_name,
-            local_only=self.config.semantic_local_only,
+            local_files_only=self.config.semantic_local_only,
         )
         if not backend.is_available():
             QMessageBox.warning(self, "Recherche sémantique", backend.status_description())
@@ -148,7 +148,7 @@ class SettingsView(QWidget):
         backend = create_default_semantic_backend(
             self.db,
             model_name=self.config.semantic_model_name,
-            local_only=self.config.semantic_local_only,
+            local_files_only=self.config.semantic_local_only,
         )
         if not backend.is_available():
             QMessageBox.warning(self, "Recherche sémantique", backend.status_description())

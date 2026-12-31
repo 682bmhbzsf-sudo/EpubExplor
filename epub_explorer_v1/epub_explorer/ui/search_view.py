@@ -25,11 +25,14 @@ from ..models import SearchHit, SearchQuery
 from ..search_engine import SearchEngine, compile_fts_query
 from ..semantic_search import HybridSearchEngine, create_default_semantic_backend
 from ..text_processor import find_chapter_occurrences
+from .flow_layout import FlowLayout, flow_widget
 
 
 class SearchView(QWidget):
     open_chapter_requested = Signal(int, int, str)  # book_id, chapter_id, query
     favorite_added = Signal()
+    # Occurrence affichée dans une carte (index 0-based) : permet au lecteur voisin de s'y positionner
+    occurrence_selected = Signal(int, int, int)  # book_id, chapter_id, occurrence_index
 
     def __init__(self, db: DatabaseManager, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -39,7 +42,7 @@ class SearchView(QWidget):
         self.semantic_backend = create_default_semantic_backend(
             db,
             model_name=cfg.semantic_model_name,
-            local_only=cfg.semantic_local_only,
+            local_files_only=cfg.semantic_local_only,
         )
         self.hybrid_engine = HybridSearchEngine(
             db,
@@ -72,13 +75,11 @@ class SearchView(QWidget):
         self.mode_combo.addItem("Expression exacte", "exact")
         self.mode_combo.addItem("Au moins un mot", "any")
         self.mode_combo.addItem("Booléen (AND/OR/NOT)", "boolean")
-        bar.addWidget(self.mode_combo)
 
         self.engine_combo = QComboBox()
         self.engine_combo.addItem("Mots-clés (FTS5)", "fts5")
         self.engine_combo.addItem("Hybride (RRF)", "hybrid")
         self.engine_combo.addItem("Sémantique local", "semantic")
-        bar.addWidget(self.engine_combo)
 
         self.search_btn = QPushButton("Rechercher")
         self.search_btn.setObjectName("PrimaryButton")
@@ -86,7 +87,9 @@ class SearchView(QWidget):
         bar.addWidget(self.search_btn)
         layout.addLayout(bar)
 
-        filters = QHBoxLayout()
+        filters = FlowLayout()
+        filters.addWidget(self.mode_combo)
+        filters.addWidget(self.engine_combo)
         self.author_input = QLineEdit()
         self.author_input.setPlaceholderText("Filtrer par auteur…")
         filters.addWidget(self.author_input)
@@ -117,10 +120,13 @@ class SearchView(QWidget):
 
         self.group_checkbox = QCheckBox("Regrouper par livre")
         filters.addWidget(self.group_checkbox)
-        layout.addLayout(filters)
+        layout.addWidget(flow_widget(filters))
+        self.book_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.book_combo.setMinimumContentsLength(18)
 
         self.summary_label = QLabel("Saisissez une requête pour rechercher dans tous vos chapitres indexés.")
         self.summary_label.setStyleSheet("color: #5E6570;")
+        self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
 
         self.scroll = QScrollArea()
@@ -133,7 +139,7 @@ class SearchView(QWidget):
         self.scroll.setWidget(self.results_container)
         layout.addWidget(self.scroll, 1)
 
-        pager = QHBoxLayout()
+        pager = FlowLayout()
         self.prev_page_btn = QPushButton("Page précédente")
         self.prev_page_btn.clicked.connect(lambda: self.run_search(page=max(1, self._current_page - 1)))
         self.page_info_label = QLabel("Page 1")
@@ -142,8 +148,7 @@ class SearchView(QWidget):
         pager.addWidget(self.prev_page_btn)
         pager.addWidget(self.page_info_label)
         pager.addWidget(self.next_page_btn)
-        pager.addStretch(1)
-        layout.addLayout(pager)
+        layout.addWidget(flow_widget(pager))
 
     def refresh_books_filter(self) -> None:
         current = self.book_combo.currentData()
@@ -217,13 +222,17 @@ class SearchView(QWidget):
 
     def _build_hit_card(self, hit: SearchHit, raw_query: str) -> QWidget:
         card = QWidget()
-        card.setStyleSheet("background: #FFFFFF; border: 1px solid #E2E5E9; border-radius: 8px;")
+        # Style limité à la carte : sans sélecteur, il s'appliquait aussi aux boutons (texte blanc sur blanc)
+        card.setObjectName("HitCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        card.setStyleSheet("#HitCard { background: #FFFFFF; border: 1px solid #E2E5E9; border-radius: 8px; }")
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 12, 14, 12)
         box.setSpacing(6)
 
         title = QLabel(f"<b>{html.escape(hit.title)}</b> — {html.escape(hit.authors or 'Auteur inconnu')}")
         title.setTextFormat(Qt.TextFormat.RichText)
+        title.setWordWrap(True)
         box.addWidget(title)
 
         origin_map = {"hybrid": "Hybride", "semantic": "Sémantique", "fts5": "FTS5"}
@@ -242,15 +251,17 @@ class SearchView(QWidget):
         snippet.setStyleSheet("line-height: 1.5; padding: 4px 0;")
         box.addWidget(snippet)
 
-        actions = QHBoxLayout()
+        actions = FlowLayout()
         open_btn = QPushButton("Ouvrir le chapitre")
         open_btn.setObjectName("PrimaryButton")
-        open_btn.clicked.connect(
-            lambda: self.open_chapter_requested.emit(hit.book_id, hit.chapter_id, raw_query)
-        )
-        actions.addWidget(open_btn)
-
         state: dict[str, object] = {"excerpt": hit.plain_excerpt, "items": None, "idx": 0}
+
+        def _open_in_reader(_hit=hit, _q=raw_query, _st=state) -> None:
+            self.open_chapter_requested.emit(_hit.book_id, _hit.chapter_id, _q)
+            self.occurrence_selected.emit(_hit.book_id, _hit.chapter_id, int(_st["idx"]))
+
+        open_btn.clicked.connect(lambda _checked=False: _open_in_reader())
+        actions.addWidget(open_btn)
 
         copy_btn = QPushButton("Copier le passage")
         copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(str(state["excerpt"])))
@@ -280,6 +291,7 @@ class SearchView(QWidget):
                 _st["excerpt"] = str(occ["plain_excerpt"])
                 _snippet.setText(str(occ["snippet_html"]))
                 _lbl.setText(f"{occ['index']} / {occ['total']}")
+                self.occurrence_selected.emit(_hit.book_id, _hit.chapter_id, next_idx)
 
             occ_prev.clicked.connect(lambda: _step_occurrence(-1))
             occ_next.clicked.connect(lambda: _step_occurrence(1))
@@ -287,8 +299,7 @@ class SearchView(QWidget):
             actions.addWidget(occ_pos)
             actions.addWidget(occ_next)
 
-        actions.addStretch(1)
-        box.addLayout(actions)
+        box.addWidget(flow_widget(actions))
         return card
 
     def _add_favorite(self, hit: SearchHit, passage: Optional[str] = None) -> None:

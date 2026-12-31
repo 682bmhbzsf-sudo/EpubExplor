@@ -179,7 +179,7 @@ export function LibraryView({
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="@container mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900">
@@ -242,7 +242,7 @@ export function LibraryView({
         })}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @4xl:grid-cols-4">
         <input
           type="text"
           value={titleFilter}
@@ -321,8 +321,8 @@ export function LibraryView({
         </label>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 @5xl:grid-cols-3">
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white @5xl:col-span-2">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">

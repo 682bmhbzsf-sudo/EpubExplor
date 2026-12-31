@@ -26,6 +26,8 @@ import {ReaderView} from './components/ReaderView';
 import {ScannerView} from './components/ScannerView';
 import {SearchView} from './components/SearchView';
 import {SettingsView} from './components/SettingsView';
+import {WorkspaceLayout} from './components/WorkspaceLayout';
+import type {PaneId} from './lib/workspaceLayout';
 import type {
   BookRecord,
   FavoriteEntry,
@@ -44,6 +46,14 @@ const NAV_ITEMS: Array<{id: NavSection; label: string; icon: typeof Search}> = [
   {id: 'settings', label: 'Paramètres', icon: Settings},
 ];
 
+// Recherche, Bibliothèque et Lecteur partagent un espace de travail à trois zones simultanées :
+// l'entrée de navigation met simplement la zone correspondante en avant.
+const WORKSPACE_PANE: Partial<Record<NavSection, PaneId>> = {
+  search: 'results',
+  library: 'library',
+  reader: 'reader',
+};
+
 export default function App() {
   const [section, setSection] = useState<NavSection>('search');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -55,6 +65,10 @@ export default function App() {
   const [readerBookId, setReaderBookId] = useState<number | null>(null);
   const [readerChapterId, setReaderChapterId] = useState<number | null>(null);
   const [readerHighlight, setReaderHighlight] = useState('');
+  const [readerOccurrence, setReaderOccurrence] = useState<number | null>(null);
+  const [readerRequestId, setReaderRequestId] = useState(0);
+  const [workspaceFocus, setWorkspaceFocus] = useState<PaneId>('results');
+  const [workspaceFocusNonce, setWorkspaceFocusNonce] = useState(0);
   const [bootError, setBootError] = useState<string | null>(null);
 
   const refreshAll = useCallback(async () => {
@@ -79,18 +93,36 @@ export default function App() {
     void refreshAll();
   }, [refreshAll]);
 
-  function openChapterInReader(bookId: number, chapterId: number | null, highlight = '') {
+  function openChapterInReader(
+    bookId: number,
+    chapterId: number | null,
+    highlight = '',
+    occurrenceIndex: number | null = null,
+  ) {
     setReaderBookId(bookId);
     setReaderChapterId(chapterId && chapterId > 0 ? chapterId : null);
     setReaderHighlight(highlight);
-    setSection('reader');
+    setReaderOccurrence(occurrenceIndex);
+    setReaderRequestId((n) => n + 1);
+    // Depuis Favoris / Historique : retour à l'espace de travail. Depuis l'espace de travail : aucun
+    // changement d'écran (les trois zones restent affichées ; en écran étroit, l'onglet Lecteur s'affiche).
+    if (!WORKSPACE_PANE[section]) setSection('reader');
+    setWorkspaceFocus('reader');
+    setWorkspaceFocusNonce((n) => n + 1);
     setMobileMenuOpen(false);
   }
 
   function selectSection(next: NavSection) {
     setSection(next);
+    const pane = WORKSPACE_PANE[next];
+    if (pane) {
+      setWorkspaceFocus(pane);
+      setWorkspaceFocusNonce((n) => n + 1);
+    }
     setMobileMenuOpen(false);
   }
+
+  const workspacePane = WORKSPACE_PANE[section];
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
@@ -208,7 +240,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={`flex min-w-0 flex-1 flex-col ${workspacePane ? 'h-screen' : ''}`}>
         {/* Barre mobile compacte */}
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 md:hidden">
           <span className="font-display text-lg font-semibold text-slate-900 whitespace-nowrap">
@@ -224,46 +256,54 @@ export default function App() {
           </button>
         </header>
 
-        <main className="flex-1 px-5 py-6 sm:px-8 sm:py-8">
-          {bootError && (
-            <div className="mx-auto mb-6 max-w-5xl rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-              {bootError}
-            </div>
-          )}
+        {bootError && (
+          <div className="mx-5 mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {bootError}
+          </div>
+        )}
 
-          {section === 'search' && (
-            <SearchView
-              books={books}
-              languages={statsData?.languages ?? []}
-              onOpenChapter={(bookId, chapterId, q) => openChapterInReader(bookId, chapterId, q)}
-              onFavoriteAdded={() => void refreshAll()}
-            />
-          )}
+        {/* Espace de travail : Bibliothèque | Résultats | Lecteur, montés en permanence (état conservé) */}
+        <div className={workspacePane ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+          <WorkspaceLayout
+            focus={workspaceFocus}
+            focusNonce={workspaceFocusNonce}
+            library={
+              <LibraryView
+                books={books}
+                languages={statsData?.languages ?? []}
+                volumes={statsData?.indexedVolumes ?? []}
+                folders={statsData?.indexedFolders ?? []}
+                shelves={statsData?.shelves}
+                onRefresh={() => void refreshAll()}
+                onOpenBook={(bookId) => openChapterInReader(bookId, null, '')}
+              />
+            }
+            results={
+              <SearchView
+                books={books}
+                languages={statsData?.languages ?? []}
+                onOpenChapter={(bookId, chapterId, q, occ) => openChapterInReader(bookId, chapterId, q, occ ?? 0)}
+                onFavoriteAdded={() => void refreshAll()}
+              />
+            }
+            reader={
+              <ReaderView
+                embedded
+                books={books}
+                initialBookId={readerBookId}
+                initialChapterId={readerChapterId}
+                initialHighlight={readerHighlight}
+                initialOccurrence={readerOccurrence}
+                openRequestId={readerRequestId}
+                onFavoriteAdded={() => void refreshAll()}
+                onHistoryUpdated={() => void refreshAll()}
+              />
+            }
+          />
+        </div>
 
-          {section === 'library' && (
-            <LibraryView
-              books={books}
-              languages={statsData?.languages ?? []}
-              volumes={statsData?.indexedVolumes ?? []}
-              folders={statsData?.indexedFolders ?? []}
-              shelves={statsData?.shelves}
-              onRefresh={() => void refreshAll()}
-              onOpenBook={(bookId) => openChapterInReader(bookId, null, '')}
-            />
-          )}
-
+        <main className={workspacePane ? 'hidden' : 'flex-1 px-5 py-6 sm:px-8 sm:py-8'}>
           {section === 'scanner' && <ScannerView onIndexUpdated={() => void refreshAll()} />}
-
-          {section === 'reader' && (
-            <ReaderView
-              books={books}
-              initialBookId={readerBookId}
-              initialChapterId={readerChapterId}
-              initialHighlight={readerHighlight}
-              onFavoriteAdded={() => void refreshAll()}
-              onHistoryUpdated={() => void refreshAll()}
-            />
-          )}
 
           {section === 'favorites' && (
             <FavoritesView

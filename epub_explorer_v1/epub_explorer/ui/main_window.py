@@ -21,6 +21,21 @@ from .reader_widget import ReaderWidget
 from .scanner_view import ScannerView
 from .search_view import SearchView
 from .settings_view import SettingsView
+from .workspace_view import PANE_LIBRARY, PANE_READER, PANE_RESULTS, WorkspaceView
+
+# Entrées de navigation → (page du QStackedWidget, zone de l'espace de travail à mettre en avant)
+# Recherche, Bibliothèque et Lecteur partagent un même espace de travail à trois zones simultanées.
+NAV_LABELS = [
+    "Recherche",
+    "Bibliothèque",
+    "Disques et indexation",
+    "Lecteur",
+    "Favoris",
+    "Historique",
+    "Paramètres",
+]
+NAV_ROW_SEARCH, NAV_ROW_LIBRARY, NAV_ROW_SCANNER, NAV_ROW_READER, NAV_ROW_FAVORITES, NAV_ROW_HISTORY, NAV_ROW_SETTINGS = range(7)
+_WORKSPACE_PANE_FOR_ROW = {NAV_ROW_SEARCH: PANE_RESULTS, NAV_ROW_LIBRARY: PANE_LIBRARY, NAV_ROW_READER: PANE_READER}
 
 
 class MainWindow(QMainWindow):
@@ -51,15 +66,7 @@ class MainWindow(QMainWindow):
 
         self.nav = QListWidget()
         self.nav.setObjectName("NavList")
-        for label in [
-            "Recherche",
-            "Bibliothèque",
-            "Disques et indexation",
-            "Lecteur",
-            "Favoris",
-            "Historique",
-            "Paramètres",
-        ]:
+        for label in NAV_LABELS:
             self.nav.addItem(label)
         self.nav.currentRowChanged.connect(self._on_nav_changed)
         sb_layout.addWidget(self.nav, 1)
@@ -73,11 +80,20 @@ class MainWindow(QMainWindow):
         self.history_view = HistoryView(db)
         self.settings_view = SettingsView(db, config, config_manager)
 
+        # Bibliothèque | Résultats | Lecteur affichés simultanément (mêmes instances, aucune duplication)
+        self.workspace = WorkspaceView(self.library_view, self.search_view, self.reader_view)
+        self._page_for_row = {
+            NAV_ROW_SEARCH: self.workspace,
+            NAV_ROW_LIBRARY: self.workspace,
+            NAV_ROW_SCANNER: self.scanner_view,
+            NAV_ROW_READER: self.workspace,
+            NAV_ROW_FAVORITES: self.favorites_view,
+            NAV_ROW_HISTORY: self.history_view,
+            NAV_ROW_SETTINGS: self.settings_view,
+        }
         for view in [
-            self.search_view,
-            self.library_view,
+            self.workspace,
             self.scanner_view,
-            self.reader_view,
             self.favorites_view,
             self.history_view,
             self.settings_view,
@@ -87,6 +103,7 @@ class MainWindow(QMainWindow):
         # Signaux croisés
         self.search_view.open_chapter_requested.connect(self._open_chapter_in_reader)
         self.search_view.favorite_added.connect(self.favorites_view.refresh)
+        self.search_view.occurrence_selected.connect(self.reader_view.reveal_occurrence)
         self.library_view.open_book_requested.connect(lambda bid: self._open_chapter_in_reader(bid, 0, ""))
         self.library_view.library_changed.connect(self.search_view.refresh_books_filter)
         self.scanner_view.index_updated.connect(self._refresh_all)
@@ -103,18 +120,28 @@ class MainWindow(QMainWindow):
         self.search_view.refresh_books_filter()
 
     def _on_nav_changed(self, row: int) -> None:
-        self.stack.setCurrentIndex(row)
-        if row == 0:
+        page = self._page_for_row.get(row)
+        if page is None:
+            return
+        self.stack.setCurrentWidget(page)
+        if row in _WORKSPACE_PANE_FOR_ROW:
+            self.workspace.focus_pane(_WORKSPACE_PANE_FOR_ROW[row])
+        if row == NAV_ROW_SEARCH:
             self.search_view.refresh_books_filter()
-        elif row == 1:
+        elif row == NAV_ROW_LIBRARY:
             self.library_view.refresh()
-        elif row == 4:
+        elif row == NAV_ROW_FAVORITES:
             self.favorites_view.refresh()
-        elif row == 5:
+        elif row == NAV_ROW_HISTORY:
             self.history_view.refresh()
 
     def _open_chapter_in_reader(self, book_id: int, chapter_id: int, query: str) -> None:
-        self.nav.setCurrentRow(3)
+        if self.stack.currentWidget() is not self.workspace:
+            # Depuis Favoris / Historique : revenir à l'espace de travail, zone Lecteur
+            self.nav.setCurrentRow(NAV_ROW_READER)
+        else:
+            # Déjà dans l'espace de travail : les trois zones restent affichées, aucun changement d'écran
+            self.workspace.set_pane_visible(PANE_READER, True)
         self.reader_view.open_book(book_id, chapter_id=chapter_id or None, highlight_query=query)
         self.history_view.refresh()
 
@@ -130,6 +157,8 @@ class MainWindow(QMainWindow):
 
     def _on_fullscreen_toggle(self, active: bool) -> None:
         self.sidebar.setVisible(not active)
+        # Plein écran : le lecteur occupe tout l'espace de travail, puis la disposition est restaurée
+        self.workspace.set_reader_maximized(active)
         if active:
             self.showFullScreen()
         else:
