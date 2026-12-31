@@ -53,6 +53,14 @@ class Sentence:
     text: str
     char_start: int
     char_end: int
+    # Début de la phrase tel qu'il apparaît d'un seul tenant dans le rendu : pour les EPUB
+    # convertis depuis un PDF (une ligne visuelle par bloc), une phrase recollée s'étend sur
+    # plusieurs blocs et la recherche dans la page ne trouve que son premier morceau.
+    anchor: str = ""
+
+    @property
+    def highlight_text(self) -> str:
+        return self.anchor or self.text
 
 
 @dataclass(frozen=True)
@@ -79,6 +87,79 @@ def _quality_rank(voice: TTSVoice) -> int:
     return 1
 
 
+_FR_LINKING_WORDS = {
+    "à", "au", "aux", "de", "des", "du", "d’", "le", "la", "les", "l’", "un", "une",
+    "et", "ou", "ni", "mais", "en", "dans", "sur", "sous", "par", "pour", "avec", "sans",
+    "vers", "chez", "entre", "que", "qui", "dont", "où", "son", "sa", "ses", "leur",
+    "leurs", "ce", "cet", "cette", "ces", "notre", "votre", "est", "sont", "a", "ont",
+    "the", "of", "and", "to", "in", "on", "for", "with", "by", "an",
+}
+# Glyphes de la zone d'usage privé (polices embarquées des conversions PDF) et espaces fines
+_ODD_SPACES_RE = re.compile(r"[\ue000-\uf8ff\u202f\u2009\u2007]")
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
+_NUMBER_THEN_WORD_RE = re.compile(r"^\d[\d  ]*\s+[a-zà-öø-ÿ’']")
+_TERMINAL_END_RE = re.compile(r"[.!?…:][\"'»”)\]*\s]*$")
+_ORDINAL_SUFFIX_RE = re.compile(r"^(?:e|er|re|ère|es|ers|res|ème|èmes|eme|emes)$")
+_ORDINAL_BASE_RE = re.compile(r"(?:\d|\b[IVXLCDM]{2,})$")
+
+
+def _join_fragment(prev: str, nxt: str) -> Optional[str]:
+    """
+    Séparateur à insérer pour recoller `nxt` à `prev` s'ils forment une même phrase,
+    ou None s'ils doivent rester des paragraphes distincts.
+
+    Les EPUB issus d'une conversion PDF (pdf2htmlEX, etc.) placent chaque ligne visuelle
+    dans son propre bloc : sans ce recollage, chaque ligne serait lue comme une phrase.
+    """
+    if _ORDINAL_SUFFIX_RE.match(nxt) and _ORDINAL_BASE_RE.search(prev):
+        return ""  # XIV + e → XIVe ; 40 + es → 40es (exposants détachés)
+    if _TERMINAL_END_RE.search(prev):
+        return None
+    # Libellés de carte écrits lettre par lettre : ne pas les assembler en charabia
+    if len(prev) == 1 or len(nxt) == 1:
+        return None
+    last_token = prev.rsplit(" ", 1)[-1]
+    if prev.endswith(("’", "'")):
+        return ""
+    if prev.endswith("-") and len(last_token) > 1:
+        return ""
+    first = nxt[0]
+    if first.islower() or first in ":;,.!?…)»”":
+        return " "
+    # « Vers » / « 34 millions d’années » ; mais pas « … plasmatique » / « 2.2.3 »
+    if (
+        _NUMBER_THEN_WORD_RE.match(nxt)
+        and (last_token[:1].islower() or last_token.lower() in _FR_LINKING_WORDS)
+    ):
+        return " "
+    if prev.endswith((",", ";", "(", "—", "–")):
+        return " "
+    # Ligne coupée après un mot-outil : « … reçue sur » / « Terre. »
+    if last_token.lower() in _FR_LINKING_WORDS:
+        return " "
+    return None
+
+
+def _merge_line_fragments(fragments: List[str]) -> List[Tuple[str, int, List[int]]]:
+    """
+    Regroupe les fragments consécutifs d'une même phrase.
+
+    Renvoie, pour chaque paragraphe obtenu : (texte, indice du premier fragment,
+    positions dans le texte où commence chaque fragment recollé).
+    """
+    merged: List[Tuple[str, int, List[int]]] = []
+    for i, frag in enumerate(fragments):
+        if merged:
+            text, first, starts = merged[-1]
+            sep = _join_fragment(text, frag)
+            if sep is not None:
+                starts.append(len(text) + len(sep))
+                merged[-1] = (text + sep + frag, first, starts)
+                continue
+        merged.append((frag, i, [0]))
+    return merged
+
+
 def split_sentences(text: str) -> List[Sentence]:
     """
     Découpe un texte en phrases propres en préservant les abréviations françaises
@@ -91,6 +172,7 @@ def split_sentences(text: str) -> List[Sentence]:
         .replace("\r", "\n")
         .replace("\u00a0", " ")
     )
+    normalized = _ODD_SPACES_RE.sub(" ", _ZERO_WIDTH_RE.sub("", normalized))
     # Préserver les retours de paragraphe comme limites de phrase naturelles
     normalized = re.sub(r"\n{2,}", "\n\n", normalized)
     normalized = re.sub(r"[ \t]+", " ", normalized).strip()
@@ -98,16 +180,29 @@ def split_sentences(text: str) -> List[Sentence]:
         return []
 
     sentences: List[Sentence] = []
-    paragraphs = re.split(r"\n\n+", normalized)
+    fragments: List[str] = []
+    fragment_offsets: List[int] = []
     cursor = 0
-
-    for para in paragraphs:
+    for para in re.split(r"\n\n+", normalized):
         para_clean = re.sub(r"\s+", " ", para).strip()
         if not para_clean:
             continue
         para_start = normalized.find(para[:20].strip(), cursor)
         if para_start == -1:
             para_start = cursor
+        fragments.append(para_clean)
+        fragment_offsets.append(para_start)
+        cursor = para_start + len(para)
+
+    for para_clean, first_fragment, frag_starts in _merge_line_fragments(fragments):
+        # Offsets approximatifs pour un paragraphe recollé : repérés sur son premier fragment
+        para_start = fragment_offsets[first_fragment]
+
+        def anchor_for(start: int, end: int) -> str:
+            if len(frag_starts) == 1:
+                return ""
+            cut = next((s for s in frag_starts if s > start), end)
+            return para_clean[start:min(cut, end)].strip()
 
         seg_start = 0
         for match in _SENTENCE_BREAK_RE.finditer(para_clean):
@@ -138,6 +233,7 @@ def split_sentences(text: str) -> List[Sentence]:
                         text=candidate,
                         char_start=abs_start,
                         char_end=abs_end,
+                        anchor=anchor_for(seg_start, punct_end),
                     )
                 )
             seg_start = match.end(2)
@@ -151,9 +247,9 @@ def split_sentences(text: str) -> List[Sentence]:
                     text=tail,
                     char_start=abs_start,
                     char_end=abs_start + len(tail),
+                    anchor=anchor_for(seg_start, len(para_clean)),
                 )
             )
-        cursor = para_start + len(para)
 
     return sentences
 

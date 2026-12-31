@@ -665,7 +665,7 @@ class ReaderWidget(QWidget):
         self.sentence_list.blockSignals(False)
 
         # 2) Surligner et défiler automatiquement DANS le vrai rendu EPUB (sans JavaScript !)
-        self._highlight_sentence_in_view(sentence.text)
+        self._highlight_sentence_in_view(sentence.highlight_text)
 
         # 3) Mettre à jour la progression réelle depuis l'index de phrase lu
         if len(self._sentences) > 1:
