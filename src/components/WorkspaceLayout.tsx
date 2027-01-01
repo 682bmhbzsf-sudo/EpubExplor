@@ -122,7 +122,7 @@ export function WorkspaceLayout({library, results, reader, focus, focusNonce}: W
         }
         className={`rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
           active
-            ? 'border-[#1F4E5F]/30 bg-[#E6EEF1] text-[#1F4E5F]'
+            ? 'border-[#1F5C70]/30 bg-[#E8F1F4] text-[#1F5C70]'
             : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
         } disabled:cursor-default`}
       >
@@ -134,7 +134,7 @@ export function WorkspaceLayout({library, results, reader, focus, focusNonce}: W
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="workspace">
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-1.5">
-        <PanelsTopLeft className="h-4 w-4 text-[#1F4E5F]" aria-hidden="true" />
+        <PanelsTopLeft className="h-4 w-4 text-[#1F5C70]" aria-hidden="true" />
         <span className="mr-2 text-xs font-semibold text-slate-800">Espace de travail</span>
         {PANE_ORDER.map(toggleBtn)}
         {multi && (
@@ -176,7 +176,7 @@ export function WorkspaceLayout({library, results, reader, focus, focusNonce}: W
                 style={multi ? {width: widths[pane], flex: '0 0 auto'} : {flex: '1 1 auto'}}
                 className={`@container min-h-0 min-w-0 ${
                   pane === 'reader' ? 'flex flex-col overflow-hidden p-3' : 'overflow-y-auto px-4 py-5'
-                } ${pane === 'reader' ? 'bg-[#F5F6F8]' : 'bg-[#F5F6F8]'}`}
+                } ${pane === 'reader' ? 'bg-[#F3F4F6]' : 'bg-[#F3F4F6]'}`}
               >
                 {content[pane]}
               </section>
@@ -194,7 +194,7 @@ export function WorkspaceLayout({library, results, reader, focus, focusNonce}: W
                   onPointerCancel={onHandlePointerUp}
                   onKeyDown={onHandleKeyDown(pane)}
                   style={{width: HANDLE_PX}}
-                  className="shrink-0 cursor-col-resize bg-slate-200 transition-colors hover:bg-[#1F4E5F] focus:bg-[#1F4E5F] focus:outline-none"
+                  className="shrink-0 cursor-col-resize bg-slate-200 transition-colors hover:bg-[#1F5C70] focus:bg-[#1F5C70] focus:outline-none"
                 />
               )}
             </div>

@@ -79,6 +79,8 @@ class VoiceDownloadWorker(QThread):
 
 class SettingsView(QWidget):
     voices_changed = Signal()
+    theme_changed = Signal(str)
+    shortcuts_requested = Signal()
 
     def __init__(
         self,
@@ -113,6 +115,7 @@ class SettingsView(QWidget):
         header.setProperty("role", "h1")
         layout.addWidget(header)
 
+        layout.addWidget(self._build_appearance_group())
         layout.addWidget(self._build_voices_group())
 
         db_group = QGroupBox("Base de données SQLite")
@@ -168,6 +171,29 @@ class SettingsView(QWidget):
         self._refresh_semantic_status()
 
         layout.addStretch(1)
+
+    # ── Apparence ─────────────────────────────────────────────────────────────
+
+    def _build_appearance_group(self) -> QGroupBox:
+        group = QGroupBox("Apparence")
+        row = QHBoxLayout(group)
+        label = QLabel("Thème de l'interface")
+        row.addWidget(label)
+        self.theme_combo = QComboBox()
+        for text, value in (("Système (suit le bureau)", "system"), ("Clair", "light"), ("Sombre", "dark")):
+            self.theme_combo.addItem(text, value)
+        idx = self.theme_combo.findData(self.config.ui_theme)
+        self.theme_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.theme_combo.currentIndexChanged.connect(
+            lambda: self.theme_changed.emit(str(self.theme_combo.currentData()))
+        )
+        row.addWidget(self.theme_combo)
+        row.addStretch(1)
+        shortcuts_btn = QPushButton("Raccourcis clavier…")
+        shortcuts_btn.setToolTip("Liste des raccourcis (F1)")
+        shortcuts_btn.clicked.connect(self.shortcuts_requested.emit)
+        row.addWidget(shortcuts_btn)
+        return group
 
     # ── Voix de lecture (Piper) ───────────────────────────────────────────────
 

@@ -517,7 +517,7 @@ export function ReaderView({
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 z-50 flex flex-col bg-[#F5F6F8] p-4'
+          ? 'fixed inset-0 z-50 flex flex-col bg-[#F3F4F6] p-4'
           : embedded
             ? '@container flex h-full min-h-0 flex-col gap-2.5'
             : 'mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-2.5'
@@ -545,7 +545,7 @@ export function ReaderView({
               setTargetOccurrence(null);
               void loadChapter(id, undefined, '');
             }}
-            className="max-w-[260px] truncate rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-[#1F4E5F] focus:outline-none"
+            className="max-w-[260px] truncate rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-[#1F5C70] focus:outline-none"
           >
             {activeBookId === null && (
               <option value="" disabled>
@@ -566,7 +566,7 @@ export function ReaderView({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Surligner dans le chapitre…"
-              className="w-48 rounded-md border border-slate-200 py-1.5 pr-2.5 pl-8 text-xs focus:border-[#1F4E5F] focus:outline-none"
+              className="w-48 rounded-md border border-slate-200 py-1.5 pr-2.5 pl-8 text-xs focus:border-[#1F5C70] focus:outline-none"
             />
           </form>
         </div>
@@ -582,7 +582,7 @@ export function ReaderView({
                 void loadChapter(activeBookId, payload.active_chapter.id, searchInput, nextMode, theme, fontSize);
               }
             }}
-            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 focus:border-[#1F5C70] focus:outline-none"
           >
             <option value="auto">Auto</option>
             <option value="original">Original (schémas)</option>
@@ -651,7 +651,7 @@ export function ReaderView({
                 }
                 e.target.value = '';
               }}
-              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F5C70] focus:outline-none"
             >
               <option value="">Aller à la page…</option>
               {payload.page_list
@@ -700,7 +700,7 @@ export function ReaderView({
       {/* Barre de lecture audio française (Web Speech API, inspirée de LibreLector) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Volume2 className="mr-1 h-4 w-4 text-[#1F4E5F]" />
+          <Volume2 className="mr-1 h-4 w-4 text-[#1F5C70]" />
           <button
             type="button"
             title="Phrase précédente"
@@ -719,7 +719,7 @@ export function ReaderView({
             type="button"
             disabled={!speechAvailable || sentences.length === 0}
             onClick={togglePlayPause}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#173C4A] disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#1F5C70] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#184A5B] disabled:opacity-45"
           >
             {ttsState === 'playing' ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             {ttsState === 'playing' ? 'Pause' : ttsState === 'paused' ? 'Reprendre' : 'Lire'}
@@ -753,7 +753,7 @@ export function ReaderView({
             aria-label="Langue des voix"
             value={ttsLang}
             onChange={(e) => setTtsLang(e.target.value)}
-            className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+            className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F5C70] focus:outline-none"
           >
             <option value="fr">Français</option>
             <option value="en">Anglais</option>
@@ -767,7 +767,7 @@ export function ReaderView({
             aria-label="Voix système"
             value={selectedVoiceURI}
             onChange={(e) => setSelectedVoiceURI(e.target.value)}
-            className="max-w-[260px] truncate rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+            className="max-w-[260px] truncate rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#1F5C70] focus:outline-none"
           >
             {filteredVoices.length === 0 ? (
               <option value="">Aucune voix navigateur détectée</option>
@@ -793,7 +793,7 @@ export function ReaderView({
             aria-label="Vitesse de lecture"
             value={ttsSpeed}
             onChange={(e) => setTtsSpeed(Number(e.target.value))}
-            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs tabular-nums text-slate-700 focus:border-[#1F4E5F] focus:outline-none"
+            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs tabular-nums text-slate-700 focus:border-[#1F5C70] focus:outline-none"
           >
             {[0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0].map((val) => (
               <option key={val} value={val}>
@@ -817,7 +817,7 @@ export function ReaderView({
             type="button"
             onClick={() => setViewMode('audio')}
             className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium whitespace-nowrap ${
-              viewMode === 'audio' ? 'bg-white text-[#1F4E5F] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              viewMode === 'audio' ? 'bg-white text-[#1F5C70] shadow-xs' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <Headphones className="h-3.5 w-3.5" />
@@ -855,7 +855,7 @@ export function ReaderView({
                   }}
                   className={`block w-full rounded-md px-3 py-2 text-left text-xs transition-colors ${
                     active
-                      ? 'bg-[#1F4E5F]/10 font-semibold text-[#1F4E5F]'
+                      ? 'bg-[#1F5C70]/10 font-semibold text-[#1F5C70]'
                       : 'text-slate-700 hover:bg-slate-50'
                   }`}
                 >

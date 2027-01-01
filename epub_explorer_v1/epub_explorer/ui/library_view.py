@@ -65,7 +65,8 @@ class LibraryView(QWidget):
         filters.addWidget(self.author_input)
 
         # Bouton visible uniquement en zone étroite : affiche / masque les filtres secondaires
-        self.filters_toggle_btn = QPushButton("Filtres ▾")
+        self.filters_toggle_btn = QPushButton("Filtres")
+        set_button_icon(self.filters_toggle_btn, "filter")
         self.filters_toggle_btn.setCheckable(True)
         self.filters_toggle_btn.setToolTip("Afficher les filtres langue, étagère, tri, volume, dossier et doublons")
         self.filters_toggle_btn.toggled.connect(self._apply_filters_visibility)
@@ -187,7 +188,7 @@ class LibraryView(QWidget):
     def _apply_filters_visibility(self, *_args: object) -> None:
         # En zone large, les filtres secondaires sont toujours affichés (comportement d'origine)
         self._advanced_filters.setVisible(not self._compact or self.filters_toggle_btn.isChecked())
-        self.filters_toggle_btn.setText("Filtres ▴" if self.filters_toggle_btn.isChecked() else "Filtres ▾")
+        set_button_icon(self.filters_toggle_btn, "chevron-up" if self.filters_toggle_btn.isChecked() else "filter")
 
     def _reset_page_and_refresh(self) -> None:
         self._page = 1

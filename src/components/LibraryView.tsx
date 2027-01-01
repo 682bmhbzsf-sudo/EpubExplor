@@ -202,7 +202,7 @@ export function LibraryView({
             type="button"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#1F4E5F] px-4 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A] disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg bg-[#1F5C70] px-4 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#184A5B] disabled:opacity-60"
           >
             <Upload className="h-4 w-4" />
             {uploading ? 'Indexation…' : 'Importer un EPUB'}
@@ -248,19 +248,19 @@ export function LibraryView({
           value={titleFilter}
           onChange={(e) => setTitleFilter(e.target.value)}
           placeholder="Filtrer par titre…"
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-[#1F4E5F] focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-[#1F5C70] focus:outline-none"
         />
         <input
           type="text"
           value={authorFilter}
           onChange={(e) => setAuthorFilter(e.target.value)}
           placeholder="Filtrer par auteur…"
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-[#1F4E5F] focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-[#1F5C70] focus:outline-none"
         />
         <select
           value={languageFilter}
           onChange={(e) => setLanguageFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#1F5C70] focus:outline-none"
         >
           <option value="">Toutes les langues</option>
           {languages.map((l) => (
@@ -272,7 +272,7 @@ export function LibraryView({
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#1F5C70] focus:outline-none"
         >
           <option value="title">Tri : Titre</option>
           <option value="authors">Tri : Auteur</option>
@@ -286,7 +286,7 @@ export function LibraryView({
           aria-label="Filtrer par disque ou volume"
           value={volumeFilter}
           onChange={(e) => setVolumeFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F5C70] focus:outline-none"
         >
           <option value="">Tous les disques / volumes</option>
           {volumes.map((v) => (
@@ -300,7 +300,7 @@ export function LibraryView({
           aria-label="Filtrer par dossier"
           value={folderFilter}
           onChange={(e) => setFolderFilter(e.target.value)}
-          className="min-w-[220px] max-w-full flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+          className="min-w-[220px] max-w-full flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F5C70] focus:outline-none"
         >
           <option value="">Tous les dossiers</option>
           {folders.map((f) => (
@@ -315,7 +315,7 @@ export function LibraryView({
             type="checkbox"
             checked={duplicatesOnly}
             onChange={(e) => setDuplicatesOnly(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F4E5F] focus:ring-[#1F4E5F]"
+            className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F5C70] focus:ring-[#1F5C70]"
           />
           Doublons uniquement
         </label>
@@ -339,7 +339,7 @@ export function LibraryView({
                   key={book.id}
                   onClick={() => void inspectBook(book.id)}
                   className={`cursor-pointer transition-colors hover:bg-slate-50 ${
-                    selectedBook?.id === book.id ? 'bg-[#1F4E5F]/5' : ''
+                    selectedBook?.id === book.id ? 'bg-[#1F5C70]/5' : ''
                   }`}
                 >
                   <td className="px-4 py-3 font-medium text-slate-900">
@@ -466,7 +466,7 @@ export function LibraryView({
                 <button
                   type="button"
                   onClick={() => onOpenBook(selectedBook.id)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A]"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#1F5C70] px-3 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#184A5B]"
                 >
                   <BookOpen className="h-3.5 w-3.5" />
                   Ouvrir dans le lecteur

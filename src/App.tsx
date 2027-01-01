@@ -128,7 +128,7 @@ export default function App() {
     <div className="flex h-full flex-col justify-between p-4">
       <div className="space-y-6">
         <div className="flex items-center gap-3 px-2 pt-1">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#1F4E5F]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#1F5C70]">
             <img
               src="/src/assets/images/epub_explorer_logo_1798453541604.jpg"
               alt="Logo EPUB Explorer"
@@ -169,7 +169,7 @@ export default function App() {
                     : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#1F4E5F]' : 'text-slate-400'}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#1F5C70]' : 'text-slate-400'}`} />
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -180,7 +180,7 @@ export default function App() {
       <div className="space-y-2 border-t border-slate-100 pt-4">
         <a
           href="/api/download/deb"
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1F4E5F] px-3 py-2 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1F5C70] px-3 py-2 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#184A5B]"
         >
           <Download className="h-3.5 w-3.5 shrink-0" />
           Paquet .deb (1.0.4)
@@ -193,7 +193,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F5F6F8] text-slate-900">
+    <div className="flex min-h-screen bg-[#F3F4F6] text-slate-900">
       {/* Sidebar desktop */}
       {!sidebarCollapsed ? (
         <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 border-r border-slate-200 bg-white md:block">

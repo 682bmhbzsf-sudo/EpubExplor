@@ -43,6 +43,7 @@ from ..reader_service import EpubReaderService
 from ..search_engine import compile_fts_query
 from ..text_processor import find_chapter_occurrences
 from .flow_layout import FlowLayout, flow_widget
+from .theme import token
 from .widgets import set_button_icon, tool_button, tool_group
 from ..tts_engine import (
     LocalTTSPlayer,
@@ -511,7 +512,11 @@ class ReaderWidget(QWidget):
         self.toc_list.setObjectName("TocList")
         self.toc_list.setMinimumWidth(150)
         self.toc_list.setMaximumWidth(320)
+        # Titres longs affichés en entier : retour à la ligne, jamais d'élision, hauteur par élément
         self.toc_list.setWordWrap(True)
+        self.toc_list.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.toc_list.setUniformItemSizes(False)
+        self.toc_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.toc_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.toc_list.currentRowChanged.connect(self._on_toc_selected)
         self.splitter.addWidget(self.toc_list)
@@ -529,6 +534,8 @@ class ReaderWidget(QWidget):
             self._profile.installUrlSchemeHandler(EPUB_SCHEME, self._scheme_handler)
 
             page = _SandboxedEpubPage(self._profile, self.web_view)
+            # Fond de la page vide (avant le premier chapitre) aux couleurs de l'interface
+            page.setBackgroundColor(QColor(token("SURFACE")))
             page.chapter_link_clicked.connect(self._sync_toc_from_href)
             if hasattr(page, "scrollPositionChanged"):
                 page.scrollPositionChanged.connect(self._on_web_scroll_changed)
@@ -1299,6 +1306,42 @@ class ReaderWidget(QWidget):
             self._pending_restore_position = None
             self._highlight_query = self.search_input.text().strip()
             self._render_active_chapter()
+
+    def apply_ui_theme(self) -> None:
+        """Après un changement de thème : fond de la vue web vide, icônes déjà recolorées."""
+        if self.web_view is not None:
+            self.web_view.page().setBackgroundColor(QColor(token("SURFACE")))
+
+    # ── API des raccourcis clavier ────────────────────────────────────────────
+
+    def has_book(self) -> bool:
+        return self._book_id is not None and bool(self._chapters)
+
+    def prev_chapter(self) -> None:
+        self._prev_chapter()
+
+    def next_chapter(self) -> None:
+        self._next_chapter()
+
+    def toggle_play_pause(self) -> None:
+        if self.has_book() and self.tts_play_btn.isEnabled():
+            self._tts_toggle_play_pause()
+
+    def stop_reading(self) -> None:
+        self._tts_stop()
+
+    def change_font_size(self, delta: int) -> None:
+        self.font_spin.setValue(self.font_spin.value() + delta)
+
+    def focus_book_search(self) -> None:
+        self.search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search_input.selectAll()
+
+    def toggle_fullscreen(self) -> None:
+        self._toggle_fullscreen()
+
+    def is_fullscreen(self) -> bool:
+        return self._is_fullscreen
 
     def _prev_chapter(self) -> None:
         if self._active_chapter_index > 0:

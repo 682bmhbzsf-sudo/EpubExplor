@@ -170,6 +170,32 @@ class WorkspaceView(QWidget):
         focus_target = getattr(target, "query_input", None) or getattr(target, "title_input", None) or target
         focus_target.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def layout_state(self) -> Dict[str, object]:
+        """Largeurs relatives et zones affichées, pour les retrouver au prochain démarrage."""
+        sizes = self.splitter.sizes()
+        total = sum(sizes)
+        if total <= 0:
+            return {}
+        ratios = [round(s / total, 4) for s in sizes]
+        for idx, width in self._saved_widths.items():  # zone repliée : sa dernière largeur
+            ratios[idx] = round(width / max(total, 1), 4)
+        visible = self._visibility_before_max if self._maximized else [self.is_pane_visible(i) for i in range(3)]
+        return {"ratios": ratios, "visible": [bool(v) for v in visible[:2]]}
+
+    def restore_layout_state(self, state: object) -> None:
+        """Prépare la disposition enregistrée ; appliquée au premier affichage (largeur connue)."""
+        if not isinstance(state, dict):
+            return
+        ratios = state.get("ratios")
+        visible = state.get("visible")
+        if (
+            isinstance(ratios, list) and len(ratios) == 3
+            and all(isinstance(r, (int, float)) and 0 < r < 1 for r in ratios)
+        ):
+            self._pending_ratios = tuple(float(r) for r in ratios)
+        if isinstance(visible, list) and len(visible) == 2:
+            self._pending_visible = [bool(v) for v in visible]
+
     def reset_layout(self) -> None:
         self._maximized = False
         for idx in range(3):
@@ -185,6 +211,14 @@ class WorkspaceView(QWidget):
         if not self._initial_sizes_applied:
             self._initial_sizes_applied = True
             self._apply_default_sizes()
+            ratios = getattr(self, "_pending_ratios", None)
+            if ratios:
+                total = max(self.splitter.width(), 3 * _MIN_PANE_WIDTH)
+                widths = [max(_MIN_PANE_WIDTH, int(total * r / sum(ratios))) for r in ratios]
+                self.splitter.setSizes(widths)
+            for idx, shown in enumerate(getattr(self, "_pending_visible", None) or []):
+                if not shown:
+                    self.set_pane_visible(idx, False)
 
     def _apply_default_sizes(self) -> None:
         total = max(self.splitter.width(), 3 * _MIN_PANE_WIDTH)

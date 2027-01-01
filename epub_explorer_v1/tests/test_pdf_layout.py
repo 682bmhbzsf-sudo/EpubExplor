@@ -122,8 +122,9 @@ except Exception:  # pragma: no cover
 @unittest.skipUnless(HAS_WEBENGINE, "Qt WebEngine requis")
 class IsolatedWorldHighlightTests(unittest.TestCase):
     def test_whole_sentence_highlight_without_page_javascript(self) -> None:
-        from epub_explorer.ui.reader_widget import TTS_HIGHLIGHT_JS
+        from epub_explorer.ui.reader_widget import TTS_HIGHLIGHT_JS, register_epub_url_scheme
 
+        register_epub_url_scheme()  # avant toute QApplication, comme au démarrage de l'application
         app = QApplication.instance() or QApplication([])
         view = QWebEngineView()
         view.page().settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)

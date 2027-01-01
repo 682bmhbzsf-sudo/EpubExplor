@@ -149,7 +149,7 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
         <div className="flex flex-wrap items-center gap-2">
           <a
             href="/api/download/deb"
-            className="inline-flex items-center gap-2 rounded-lg bg-[#1F4E5F] px-4 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
+            className="inline-flex items-center gap-2 rounded-lg bg-[#1F5C70] px-4 py-2 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#184A5B]"
           >
             <Download className="h-4 w-4" />
             Télécharger le .deb (1.0.0)
@@ -183,7 +183,7 @@ export function SettingsView({statsData, onRefreshStats}: SettingsViewProps) {
             </div>
             <a
               href="/api/download/checksums"
-              className="shrink-0 text-xs font-medium whitespace-nowrap text-[#1F4E5F] underline-offset-2 hover:underline"
+              className="shrink-0 text-xs font-medium whitespace-nowrap text-[#1F5C70] underline-offset-2 hover:underline"
             >
               SHA256SUMS
             </a>
@@ -340,7 +340,7 @@ epub-explorer`}
             type="button"
             disabled={runningTests}
             onClick={() => void handleRunTests()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A] disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#1F5C70] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#184A5B] disabled:opacity-60"
           >
             <Play className="h-3.5 w-3.5" />
             {runningTests ? 'Exécution…' : 'Lancer les tests'}
@@ -375,7 +375,7 @@ epub-explorer`}
                 onClick={() => setSelectedFile(f.path)}
                 className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] transition-colors ${
                   selectedFile === f.path
-                    ? 'bg-[#1F4E5F]/10 font-medium text-[#1F4E5F]'
+                    ? 'bg-[#1F5C70]/10 font-medium text-[#1F5C70]'
                     : 'text-slate-600 hover:bg-slate-50'
                 }`}
               >

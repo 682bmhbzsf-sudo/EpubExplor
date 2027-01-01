@@ -97,12 +97,12 @@ def _with_gap(pix: QPixmap, gap: int) -> QPixmap:
 
 
 @lru_cache(maxsize=256)
-def icon_with_gap(name: str, color: str = "#344054", active_color: str = "") -> QIcon:
+def icon_with_gap(name: str, color: str = "#344054", active_color: str = "", disabled_color: str = "#B5BCC6") -> QIcon:
     """Icône 16 px suivie d'une marge de 6 px, pour un bouton icône + texte (taille d'icône 22×16)."""
     result = QIcon()
     pix = _with_gap(_render(svg_markup(name, color), 32), 12)
     result.addPixmap(pix, QIcon.Mode.Normal, QIcon.State.Off)
-    result.addPixmap(_with_gap(_render(svg_markup(name, "#B5BCC6"), 32), 12), QIcon.Mode.Disabled, QIcon.State.Off)
+    result.addPixmap(_with_gap(_render(svg_markup(name, disabled_color), 32), 12), QIcon.Mode.Disabled, QIcon.State.Off)
     if active_color:
         active = _with_gap(_render(svg_markup(name, active_color), 32), 12)
         result.addPixmap(active, QIcon.Mode.Normal, QIcon.State.On)
@@ -130,7 +130,7 @@ def app_icon() -> QIcon:
     return QIcon.fromTheme("epub-explorer", embedded)
 
 
-def stylesheet_icon_dir() -> Path:
+def stylesheet_icon_dir(chevron: str = "#667085", chevron_disabled: str = "#C4CAD3", mode: str = "light") -> Path:
     """
     Écrit les petites flèches utilisées par la feuille de style (listes déroulantes, compteurs,
     cases à cocher) dans le cache utilisateur : Qt Style Sheets n'accepte que des chemins de fichiers.
@@ -143,10 +143,13 @@ def stylesheet_icon_dir() -> Path:
 
         base = Path(tempfile.gettempdir()) / "epub-explorer-qss-icons"
         base.mkdir(parents=True, exist_ok=True)
+    # Un dossier par thème : Qt met les images en cache par chemin
+    base = base / (mode if mode in {"light", "dark"} else "light")
+    base.mkdir(parents=True, exist_ok=True)
     wanted = {
-        "chevron-down.svg": svg_markup("chevron-down", "#667085", 2.25),
-        "chevron-down-disabled.svg": svg_markup("chevron-down", "#C4CAD3", 2.25),
-        "chevron-up.svg": svg_markup("chevron-up", "#667085", 2.25),
+        "chevron-down.svg": svg_markup("chevron-down", chevron, 2.25),
+        "chevron-down-disabled.svg": svg_markup("chevron-down", chevron_disabled, 2.25),
+        "chevron-up.svg": svg_markup("chevron-up", chevron, 2.25),
         "check.svg": svg_markup("check", "#FFFFFF", 3.0),
     }
     for filename, markup in wanted.items():

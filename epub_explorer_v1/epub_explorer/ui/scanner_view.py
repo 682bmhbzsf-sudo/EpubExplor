@@ -32,6 +32,7 @@ from ..database import DatabaseManager
 from ..models import ScanError
 from ..volume_scanner import VolumeScanner
 from ..workers import ScanWorker
+from .theme import token
 
 
 class ScanErrorsDialog(QDialog):
@@ -228,7 +229,8 @@ class ScannerView(QWidget):
         layout.addLayout(status_row)
 
     def _update_progress_style(self, value: int) -> None:
-        text_color = "#FFFFFF" if value >= 55 else "#181C22"
+        # Texte blanc sur la partie remplie (à partir de 55 %), couleur du thème sinon
+        text_color = token("ON_ACCENT") if value >= 55 else token("TEXT")
         self.progress_bar.setStyleSheet(
             f"QProgressBar {{ color: {text_color}; font-weight: 600; }}"
         )
@@ -253,7 +255,7 @@ class ScannerView(QWidget):
             self.errors_btn.setVisible(True)
             self.status_label.setText(
                 f"Dernier scan : "
-                f"<a href='errors' style='color:#B42318; font-weight:600; text-decoration:underline;'>"
+                f"<a href='errors' style='color:{token('DANGER')}; font-weight:600; text-decoration:underline;'>"
                 f"{count} erreur(s) enregistrée(s)</a>."
             )
 
@@ -380,7 +382,7 @@ class ScannerView(QWidget):
             self.errors_btn.setVisible(True)
             self.status_label.setText(
                 f"{headline} : {disc} détecté(s), {idx} indexé(s)/mis à jour{preserved_note}, "
-                f"<a href='errors' style='color:#B42318; font-weight:600; text-decoration:underline;'>"
+                f"<a href='errors' style='color:{token('DANGER')}; font-weight:600; text-decoration:underline;'>"
                 f"{err} erreur(s)</a> — cliquez pour voir le fichier concerné."
             )
         else:
@@ -410,6 +412,6 @@ class ScannerView(QWidget):
         self.errors_btn.setVisible(True)
         self.status_label.setText(
             f"Erreur d'indexation : "
-            f"<a href='errors' style='color:#B42318; font-weight:600; text-decoration:underline;'>"
+            f"<a href='errors' style='color:{token('DANGER')}; font-weight:600; text-decoration:underline;'>"
             f"{html.escape(error_msg)}</a>"
         )

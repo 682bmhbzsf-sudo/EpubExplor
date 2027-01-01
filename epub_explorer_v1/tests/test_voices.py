@@ -202,6 +202,9 @@ except Exception:  # pragma: no cover - PySide6 absent
 class ReaderVoicePreferenceTests(VoiceTestCase):
     def setUp(self) -> None:
         super().setUp()
+        from epub_explorer.ui.reader_widget import register_epub_url_scheme
+
+        register_epub_url_scheme()  # avant toute QApplication, comme au démarrage de l'application
         self.app = QApplication.instance() or QApplication([])
         from epub_explorer.database import DatabaseManager
 

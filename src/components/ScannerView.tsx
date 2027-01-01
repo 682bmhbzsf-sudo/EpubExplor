@@ -291,7 +291,7 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
                   type="button"
                   disabled={resumingId !== null || scanning !== null}
                   onClick={() => void handleResumeScan(scan.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F4E5F] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F5C70] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#184A5B] disabled:opacity-60"
                 >
                   <Play className="h-3.5 w-3.5" />
                   {resumingId === scan.id ? 'Reprise…' : 'Reprendre'}
@@ -310,7 +310,7 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
             <select
               value={batchSize}
               onChange={(e) => setBatchSize(Number(e.target.value))}
-              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-[#1F5C70] focus:outline-none"
             >
               {[10, 25, 50, 100].map((size) => (
                 <option key={size} value={size}>
@@ -333,7 +333,7 @@ export function ScannerView({onIndexUpdated}: ScannerViewProps) {
                   type="button"
                   disabled={scanning !== null}
                   onClick={() => void triggerScan(targetKey)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F4E5F] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F5C70] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-white hover:bg-[#184A5B] disabled:opacity-60"
                 >
                   <Play className="h-3.5 w-3.5" />
                   {scanning === targetKey ? 'Analyse en cours…' : 'Lancer le scan incrémental'}
