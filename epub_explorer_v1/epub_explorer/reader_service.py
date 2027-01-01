@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from .epub_detector import is_safe_zip_member_path
+from .font_obfuscation import read_member as read_deobfuscated_member
 from .pdf_layout import is_pdf2htmlex_page, parse_layout_css, reading_order_text
 from .text_processor import extract_text_from_html, sanitize_css_for_reader, sanitize_epub_html_for_reader
 
@@ -691,7 +692,8 @@ class EpubReaderService:
             if not (mime.startswith("image/") or mime in _SAFE_FONT_MIMES):
                 return "none"
             try:
-                data = zf.read(resolved)
+                # Polices obscurcies (IDPF / Adobe) : désobscurcies, sinon illisibles par le moteur
+                data = read_deobfuscated_member(zf, resolved) if mime in _SAFE_FONT_MIMES else zf.read(resolved)
                 if len(data) > MAX_INLINE_RESOURCE_BYTES:
                     return "none"
                 b64 = base64.b64encode(data).decode("ascii")
@@ -953,7 +955,10 @@ class EpubReaderService:
                 raise FileNotFoundError(f"Ressource introuvable dans l'archive : {clean_href}")
 
             mime = _guess_resource_mime(member)
-            raw_bytes = zf.read(member)
+            if mime in _SAFE_FONT_MIMES:
+                raw_bytes = read_deobfuscated_member(zf, member)
+            else:
+                raw_bytes = zf.read(member)
 
             # CSS : assainir sans casser @import locaux ni url(...) relatifs (résolus par epub://)
             if mime == "text/css":
