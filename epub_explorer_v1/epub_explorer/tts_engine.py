@@ -75,6 +75,8 @@ class TTSVoice:
     quality: str  # "enhanced" | "standard"
     voice_arg: str = ""
     model_path: str = ""
+    # Locuteur d'un modèle Piper multi-locuteurs (`--speaker`) ; -1 pour un modèle à voix unique
+    speaker_id: int = -1
 
 
 def _quality_rank(voice: TTSVoice) -> int:
@@ -284,18 +286,62 @@ def find_piper_binary() -> Optional[str]:
 DEFAULT_PIPER_SAMPLE_RATE = 22050
 
 
+# Au-delà, un modèle multi-locuteurs (ex. LibriTTS : 904 locuteurs) n'expose que ses premiers
+# locuteurs dans la liste des voix, pour rester utilisable.
+MAX_LISTED_SPEAKERS = 12
+
+
+@dataclass(frozen=True)
+class PiperModelInfo:
+    sample_rate: int = DEFAULT_PIPER_SAMPLE_RATE
+    num_speakers: int = 1
+    # (nom, identifiant) triés par identifiant
+    speakers: Tuple[Tuple[str, int], ...] = ()
+    language: str = ""  # ex. "fr_FR" (champ language.code du .onnx.json)
+
+
+def piper_model_info(model_path: str | Path) -> PiperModelInfo:
+    """Lit la configuration `<modèle>.onnx.json` d'une voix Piper (valeurs par défaut si absente)."""
+    config = Path(str(model_path) + ".json")
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return PiperModelInfo()
+    if not isinstance(data, dict):
+        return PiperModelInfo()
+    try:
+        rate = int((data.get("audio") or {}).get("sample_rate") or DEFAULT_PIPER_SAMPLE_RATE)
+    except (TypeError, ValueError, AttributeError):
+        rate = DEFAULT_PIPER_SAMPLE_RATE
+    if not 8000 <= rate <= 96000:
+        rate = DEFAULT_PIPER_SAMPLE_RATE
+    try:
+        num = max(1, int(data.get("num_speakers") or 1))
+    except (TypeError, ValueError):
+        num = 1
+    raw_map = data.get("speaker_id_map") or {}
+    speakers: List[Tuple[str, int]] = []
+    if isinstance(raw_map, dict):
+        for name, sid in raw_map.items():
+            try:
+                speakers.append((str(name), int(sid)))
+            except (TypeError, ValueError):
+                continue
+    if num > 1 and not speakers:
+        speakers = [(str(i), i) for i in range(num)]
+    speakers.sort(key=lambda item: item[1])
+    lang = data.get("language") or {}
+    code = str(lang.get("code") or "") if isinstance(lang, dict) else ""
+    return PiperModelInfo(sample_rate=rate, num_speakers=num, speakers=tuple(speakers), language=code)
+
+
 def piper_sample_rate(model_path: str | Path) -> int:
     """
     Fréquence d'échantillonnage d'un modèle Piper, lue dans son `.onnx.json`
     (16 000 Hz pour la plupart des modèles low / x_low, 22 050 Hz en général, parfois 44 100 Hz).
     Lire le flux brut à une autre fréquence accélère ou ralentit la voix.
     """
-    config = Path(str(model_path) + ".json")
-    try:
-        rate = int(json.loads(config.read_text(encoding="utf-8"))["audio"]["sample_rate"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return DEFAULT_PIPER_SAMPLE_RATE
-    return rate if 8000 <= rate <= 96000 else DEFAULT_PIPER_SAMPLE_RATE
+    return piper_model_info(model_path).sample_rate
 
 
 def find_audio_player(sample_rate: int = DEFAULT_PIPER_SAMPLE_RATE) -> Optional[List[str]]:
@@ -344,16 +390,35 @@ def discover_local_voices(extra_dirs: Optional[List[Path]] = None) -> List[TTSVo
                         continue
                     seen_models.add(real)
                     lang, label, quality = _parse_piper_model_meta(onnx)
-                    voices.append(
-                        TTSVoice(
-                            id=f"piper:{real}",
-                            label=label,
-                            engine="piper",
-                            lang=lang,
-                            quality=quality,
-                            model_path=real,
+                    info = piper_model_info(onnx)
+                    if not _PIPER_NAME_RE.match(onnx.stem) and info.language:
+                        lang = info.language.replace("_", "-")
+                    if info.num_speakers <= 1:
+                        voices.append(
+                            TTSVoice(
+                                id=f"piper:{real}",
+                                label=label,
+                                engine="piper",
+                                lang=lang,
+                                quality=quality,
+                                model_path=real,
+                            )
                         )
-                    )
+                        continue
+                    # Modèle multi-locuteurs : une entrée par locuteur (`--speaker <id>`)
+                    base, _, suffix = label.partition(" — ")
+                    for speaker_name, speaker_id in info.speakers[:MAX_LISTED_SPEAKERS]:
+                        voices.append(
+                            TTSVoice(
+                                id=f"piper:{real}#{speaker_id}",
+                                label=f"{base} · {speaker_name.replace('_', ' ').title()} — {suffix}",
+                                engine="piper",
+                                lang=lang,
+                                quality=quality,
+                                model_path=real,
+                                speaker_id=speaker_id,
+                            )
+                        )
             except OSError:
                 continue
 
@@ -463,7 +528,7 @@ def clamp_speed(speed: float) -> float:
     return max(0.5, min(2.5, float(speed)))
 
 
-def build_piper_command(piper_bin: str, model_path: str, speed: float = 1.0) -> List[str]:
+def build_piper_command(piper_bin: str, model_path: str, speed: float = 1.0, speaker_id: int = -1) -> List[str]:
     spd = clamp_speed(speed)
     cmd = [
         piper_bin,
@@ -476,6 +541,8 @@ def build_piper_command(piper_bin: str, model_path: str, speed: float = 1.0) -> 
     cfg = Path(model_path).with_suffix(".onnx.json")
     if cfg.exists():
         cmd.extend(["--config", str(cfg)])
+    if speaker_id >= 0:
+        cmd.extend(["--speaker", str(int(speaker_id))])
     return cmd
 
 
@@ -650,7 +717,7 @@ class LocalTTSPlayer:
             raise RuntimeError(f"Modèle vocal Piper introuvable : {voice.model_path}")
 
         subset = self._sentences[start_index:]
-        cmd_piper = build_piper_command(piper_bin, voice.model_path, self._speed)
+        cmd_piper = build_piper_command(piper_bin, voice.model_path, self._speed, voice.speaker_id)
 
         self._proc = subprocess.Popen(
             cmd_piper,

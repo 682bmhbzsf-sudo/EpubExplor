@@ -102,7 +102,7 @@ class MainWindow(QMainWindow):
         self.search_view = SearchView(db)
         self.library_view = LibraryView(db)
         self.scanner_view = ScannerView(db, config)
-        self.reader_view = ReaderWidget(db)
+        self.reader_view = ReaderWidget(db, config=config, config_manager=config_manager)
         self.favorites_view = FavoritesView(db)
         self.history_view = HistoryView(db)
         self.settings_view = SettingsView(db, config, config_manager)
@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
         self.favorites_view.open_chapter_requested.connect(lambda bid, cid: self._open_chapter_in_reader(bid, cid, ""))
         self.history_view.open_book_requested.connect(lambda bid, cid: self._open_chapter_in_reader(bid, cid, ""))
         self.reader_view.favorite_requested.connect(self._add_favorite_from_reader)
+        self.settings_view.voices_changed.connect(self.reader_view.refresh_voices)
         self.reader_view.fullscreen_toggled.connect(self._on_fullscreen_toggle)
 
         layout.addWidget(self.sidebar)
@@ -190,3 +191,7 @@ class MainWindow(QMainWindow):
             self.showFullScreen()
         else:
             self.showNormal()
+
+    def closeEvent(self, event: object) -> None:  # type: ignore[override]
+        self.settings_view.shutdown()
+        super().closeEvent(event)  # type: ignore[arg-type]

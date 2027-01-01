@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import AppConfig, ConfigManager
 from ..database import DatabaseManager
 from ..reader_service import EpubReaderService
 from ..search_engine import compile_fts_query
@@ -50,6 +51,7 @@ from ..tts_engine import (
     pick_best_voice,
     split_sentences,
 )
+from ..voice_catalog import LANGUAGE_NAMES
 
 EPUB_SCHEME = b"epub"
 EPUB_SCHEME_STR = "epub"
@@ -230,9 +232,17 @@ class ReaderWidget(QWidget):
     _tts_finished_sig = Signal()
     _tts_error_sig = Signal(str)
 
-    def __init__(self, db: DatabaseManager, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        db: DatabaseManager,
+        parent: Optional[QWidget] = None,
+        config: Optional[AppConfig] = None,
+        config_manager: Optional[ConfigManager] = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
+        self._config = config
+        self._config_manager = config_manager
         self.service = EpubReaderService()
         self._book_id: Optional[int] = None
         self._chapters: List[Dict[str, object]] = []
@@ -385,18 +395,19 @@ class ReaderWidget(QWidget):
         )
 
         self.tts_lang_combo = QComboBox()
-        self.tts_lang_combo.addItem("Français", "fr")
-        self.tts_lang_combo.addItem("Anglais", "en")
-        self.tts_lang_combo.addItem("Espagnol", "es")
-        self.tts_lang_combo.addItem("Allemand", "de")
-        self.tts_lang_combo.addItem("Italien", "it")
-        self.tts_lang_combo.addItem("Toutes langues", "all")
-        self.tts_lang_combo.setToolTip("Filtrer les voix système par langue")
+        self._fill_language_combo([])
+        self.tts_lang_combo.setToolTip(
+            "Langue de lecture (choisie automatiquement d'après la langue du livre)"
+        )
         self.tts_lang_combo.currentIndexChanged.connect(self._populate_voices_for_lang)
 
         self.tts_voice_combo = QComboBox()
         self.tts_voice_combo.setMaximumWidth(320)
-        self.tts_voice_combo.setToolTip("Meilleure voix hors ligne détectée automatiquement (Piper > Speech Dispatcher > eSpeak)")
+        self.tts_voice_combo.setToolTip(
+            "Voix hors ligne : la meilleure est choisie automatiquement (Piper > Speech Dispatcher > eSpeak) ; "
+            "un autre choix est mémorisé pour cette langue"
+        )
+        self.tts_voice_combo.currentIndexChanged.connect(self._remember_voice_choice)
 
         self.tts_refresh_btn = tool_button("refresh", "Actualiser la liste des voix locales")
         self.tts_refresh_btn.clicked.connect(self._refresh_voices)
@@ -405,7 +416,8 @@ class ReaderWidget(QWidget):
         for val in (0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0):
             self.tts_speed_combo.addItem(f"{val:g}×", val)
         self.tts_speed_combo.setCurrentIndex(2)
-        self.tts_speed_combo.setToolTip("Vitesse de lecture audio")
+        self.tts_speed_combo.setToolTip("Vitesse de lecture audio (mémorisée pour chaque langue)")
+        self.tts_speed_combo.currentIndexChanged.connect(self._remember_speed_choice)
         # Listes déroulantes rétrécissables : en zone étroite le texte est tronqué plutôt que
         # d'imposer sa largeur au lecteur (et donc à la fenêtre) ; largeur naturelle sinon
         for combo, min_width in (
@@ -490,8 +502,84 @@ class ReaderWidget(QWidget):
 
     # ── Voix TTS locales ──────────────────────────────────────────────────────
 
+    _BASE_LANGUAGES = ("fr", "en", "es", "de", "it")
+    # Codes ISO 639-2 fréquents dans dc:language
+    _ISO3_TO_ISO1 = {
+        "fra": "fr", "fre": "fr", "eng": "en", "spa": "es", "deu": "de", "ger": "de",
+        "ita": "it", "por": "pt", "nld": "nl", "dut": "nl", "pol": "pl", "rus": "ru",
+    }
+
+    def _fill_language_combo(self, voices: List[TTSVoice]) -> None:
+        """Langues usuelles + toute langue d'une voix installée (ex. portugais), puis « Toutes »."""
+        current = str(self.tts_lang_combo.currentData() or "fr")
+        codes = list(self._BASE_LANGUAGES)
+        for v in voices:
+            code = v.lang.split("-")[0].lower()
+            if code and code not in codes:
+                codes.append(code)
+        self.tts_lang_combo.blockSignals(True)
+        self.tts_lang_combo.clear()
+        for code in codes:
+            self.tts_lang_combo.addItem(LANGUAGE_NAMES.get(code, code), code)
+        self.tts_lang_combo.addItem("Toutes langues", "all")
+        idx = self.tts_lang_combo.findData(current)
+        self.tts_lang_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.tts_lang_combo.blockSignals(False)
+
+    def _save_config(self) -> None:
+        if self._config is not None and self._config_manager is not None:
+            try:
+                self._config_manager.save(self._config)
+            except OSError:
+                pass
+
+    def _remember_voice_choice(self) -> None:
+        voice = self._current_voice()
+        lang = str(self.tts_lang_combo.currentData() or "")
+        if self._config is None or voice is None or not lang:
+            return
+        if self._config.tts_voice_by_lang.get(lang) != voice.id:
+            self._config.tts_voice_by_lang[lang] = voice.id
+            self._save_config()
+
+    def _remember_speed_choice(self) -> None:
+        lang = str(self.tts_lang_combo.currentData() or "")
+        if self._config is None or not lang:
+            return
+        speed = self._current_speed()
+        if self._config.tts_speed_by_lang.get(lang) != speed:
+            self._config.tts_speed_by_lang[lang] = speed
+            self._save_config()
+
+    def book_language_code(self, raw: str) -> str:
+        """Code de langue court (« fr ») à partir de dc:language (« fr-FR », « fre », « French »)."""
+        value = (raw or "").strip().lower().replace("_", "-")
+        if not value:
+            return ""
+        head = value.split("-")[0]
+        if head in self._ISO3_TO_ISO1:
+            return self._ISO3_TO_ISO1[head]
+        if len(head) == 2 and head.isalpha():
+            return head
+        names = {name.lower(): code for code, name in LANGUAGE_NAMES.items()}
+        names.update({"french": "fr", "english": "en", "spanish": "es", "german": "de", "italian": "it"})
+        return names.get(head, "")
+
+    def _apply_book_language(self, raw_language: str) -> None:
+        if self._config is not None and not self._config.tts_auto_language:
+            return
+        code = self.book_language_code(raw_language)
+        idx = self.tts_lang_combo.findData(code) if code else -1
+        if idx >= 0 and idx != self.tts_lang_combo.currentIndex():
+            self.tts_lang_combo.setCurrentIndex(idx)
+
+    def refresh_voices(self) -> None:
+        """Relit les voix installées (appelé aussi après un ajout / une suppression dans les Paramètres)."""
+        self._refresh_voices()
+
     def _refresh_voices(self) -> None:
         self._all_voices = discover_local_voices()
+        self._fill_language_combo(self._all_voices)
         self._populate_voices_for_lang()
 
     def _populate_voices_for_lang(self) -> None:
@@ -510,10 +598,12 @@ class ReaderWidget(QWidget):
             self.tts_voice_combo.addItem(v.label, v)
 
         best = pick_best_voice(filtered, preferred_lang=lang_code)
-        if best is not None:
+        remembered = (self._config.tts_voice_by_lang.get(lang_code) if self._config else None) or ""
+        chosen = next((v for v in filtered if v.id == remembered), None) or best
+        if chosen is not None:
             for idx in range(self.tts_voice_combo.count()):
                 item_voice = self.tts_voice_combo.itemData(idx)
-                if item_voice == best:
+                if item_voice == chosen:
                     self.tts_voice_combo.setCurrentIndex(idx)
                     break
         else:
@@ -524,6 +614,14 @@ class ReaderWidget(QWidget):
         self.tts_prev_btn.setEnabled(has_voice)
         self.tts_next_btn.setEnabled(has_voice)
         self.tts_voice_combo.blockSignals(False)
+
+        saved_speed = self._config.tts_speed_by_lang.get(lang_code) if self._config else None
+        if saved_speed is not None:
+            idx = self.tts_speed_combo.findData(float(saved_speed))
+            if idx >= 0:
+                self.tts_speed_combo.blockSignals(True)
+                self.tts_speed_combo.setCurrentIndex(idx)
+                self.tts_speed_combo.blockSignals(False)
 
     def _current_voice(self) -> Optional[TTSVoice]:
         data = self.tts_voice_combo.currentData()
@@ -880,6 +978,7 @@ class ReaderWidget(QWidget):
             return
 
         self._book_id = book_id
+        self._apply_book_language(str(book.get("language") or ""))
         self._chapters = list(book.get("chapters") or [])
         self._highlight_query = highlight_query
         self.search_input.setText(highlight_query)
