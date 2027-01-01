@@ -223,7 +223,7 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 - `font_obfuscation.py` : polices IDPF (SHA-1 de l’identifiant unique, 1040 octets) et Adobe (UUID, 1024 octets) désobscurcies à la lecture ; autres algorithmes (DRM) ignorés.
 
 **Distribution**
-- `build_deb.sh` exécutable ; page de manuel `docs/epub-explorer.1` (+ renvois `.so`), `changelog.Debian.gz`, copyright DEP-5 complet, `Homepage`, droits normalisés, lanceurs `#!/bin/bash`.
+- `build_deb.sh` exécutable ; page de manuel `docs/epub-explorer.1` (+ renvois `.so`), `changelog.gz`, copyright DEP-5 complet, `Homepage`, droits normalisés, lanceurs `#!/bin/bash`.
 - `.github/workflows/ci.yml` : compilation, ruff, pytest offscreen (jugé sur le rapport JUnit), construction du `.deb`, lintian informatif ; web : `npm ci`, lint, tests, build.
 - Captures README refaites sur le vrai bureau (Wayland) à partir de la bibliothèque fictive des tests : `docs/assets/screenshot-qt-workspace.png` (clair) et `screenshot-qt-workspace-dark.png` (sombre). La capture hors écran ne rend pas Qt WebEngine (zone blanche).
 

@@ -3,6 +3,14 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Corrigé
+- **Fenêtre bloquée à ~1045 px** sur un grand écran lors d'un redimensionnement direct à 1024 px (aimantation, mosaïque de fenêtres) : la largeur minimale est désormais celle de la barre latérale compacte. Défaut relevé par le premier passage de la CI.
+
+### Paquet
+- Avertissements lintian corrigés (0 erreur déjà en 1.0.5) : journal `changelog.gz` (nom attendu pour un paquet natif), script `prerm` vide supprimé, description limitée à 80 colonnes.
+
 ## [1.0.5] — 2027-01-01 (Thème sombre et voix à la carte)
 
 Paquet `releases/v1.0.5/epub-explorer_1.0.5_all.deb`.
