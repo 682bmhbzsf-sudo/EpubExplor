@@ -276,6 +276,68 @@ class TestThreeZoneWorkspace(unittest.TestCase):
         self.assert_three_zones_visible()
 
 
+    # 10. Thème Clair / Sombre appliqué sans redémarrage, et mémorisé
+    def test_theme_switch_live_and_saved(self) -> None:
+        from epub_explorer.ui import theme
+
+        self.win.apply_ui_theme("dark")
+        _app().processEvents()
+        self.assertEqual(theme.current_mode(), "dark")
+        self.assertIn(theme.DARK["BG"], _app().styleSheet())
+        self.assertEqual(self.win.config_manager.load().ui_theme, "dark")
+        self.assertEqual(theme.resolve_mode("light"), "light")
+        self.assertIn(theme.resolve_mode("system"), {"light", "dark"})
+        self.win.apply_ui_theme("light")
+        self.assertEqual(theme.current_mode(), "light")
+        self.assertIn(theme.LIGHT["BG"], _app().styleSheet())
+
+    # 11. Disposition des zones mémorisée d'une session à l'autre
+    def test_workspace_layout_state_round_trip(self) -> None:
+        from epub_explorer.ui.main_window import MainWindow
+
+        self.ws.set_pane_visible(0, False)
+        _app().processEvents()
+        state = self.ws.layout_state()
+        self.assertEqual(state["visible"], [False, True])
+        self.assertEqual(len(state["ratios"]), 3)
+        self.win.close()
+        saved = self.win.config_manager.load()
+        self.assertEqual(saved.workspace_state.get("visible"), [False, True])
+        other = MainWindow(self.db, saved, self.win.config_manager)
+        try:
+            other.resize(1280, 820)
+            other.show()
+            _wait(lambda: other.workspace.splitter.width() > 0)
+            _app().processEvents()
+            self.assertFalse(other.workspace.is_pane_visible(0))
+            self.assertTrue(other.workspace.is_pane_visible(1))
+        finally:
+            other.close()
+            other.deleteLater()
+
+    # 12. Raccourcis : ←/→ changent de chapitre, Ctrl+F va à la recherche dans le livre
+    def test_keyboard_chapter_navigation(self) -> None:
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+
+        lv = self.win.library_view
+        lv.table.selectRow(0)
+        lv._open_selected()
+        self.wait_reader_loaded()
+        rv = self.win.reader_view
+        if len(rv._chapters) < 2:
+            self.skipTest("livre d'un seul chapitre")
+        start = rv._active_chapter_index
+        _app().sendEvent(self.win, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier))
+        self.wait_reader_loaded()
+        self.assertEqual(rv._active_chapter_index, start + 1)
+        _app().sendEvent(self.win, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.NoModifier))
+        self.wait_reader_loaded()
+        self.assertEqual(rv._active_chapter_index, start)
+        self.win._shortcut_find_in_book()
+        self.assertTrue(rv.search_input.hasFocus() or _app().focusWidget() in (rv.search_input, None))
+
+
 @unittest.skipUnless(HAS_PYSIDE6, "PySide6 indisponible : tests d'interface native ignorés")
 class TestThreeZoneWorkspaceEmpty(TestThreeZoneWorkspace):
     """9. Bibliothèque vide et résultats vides."""
@@ -302,6 +364,9 @@ class TestThreeZoneWorkspaceEmpty(TestThreeZoneWorkspace):
         self.skipTest("base vide")
 
     def test_sidebar_navigation_non_regression(self) -> None:
+        self.skipTest("base vide")
+
+    def test_keyboard_chapter_navigation(self) -> None:
         self.skipTest("base vide")
 
 

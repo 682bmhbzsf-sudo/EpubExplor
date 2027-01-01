@@ -625,6 +625,29 @@ class DatabaseManager:
             )
             return int(cur.rowcount)
 
+    def list_missing_books(self) -> List[Dict[str, Any]]:
+        """Livres dont aucun emplacement n'est disponible (fichier déplacé, renommé ou supprimé)."""
+        rows = self._conn.execute(
+            """
+            SELECT b.id, b.title, b.authors, b.sha256, b.file_size,
+                   (SELECT l.file_path FROM locations l WHERE l.book_id = b.id
+                    ORDER BY l.last_seen DESC LIMIT 1) AS last_path
+            FROM books b
+            WHERE b.status = 'missing'
+            ORDER BY b.title COLLATE NOCASE;
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def relink_book(self, book_id: int, file_path: str, volume_id: str, file_size: int, file_mtime: float) -> None:
+        """Nouvel emplacement d'un livre déplacé : l'ancien chemin disparu est oublié."""
+        self.register_location(book_id, file_path, volume_id, file_size, file_mtime)
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM locations WHERE book_id = ? AND status = 'missing' AND file_path != ?;",
+                (book_id, file_path),
+            )
+
     def remove_book(self, book_id: int) -> None:
         with self.transaction() as conn:
             conn.execute("DELETE FROM chapters_fts WHERE book_id = ?;", (book_id,))
@@ -637,6 +660,9 @@ class DatabaseManager:
         language_filter: str = "",
         folder_filter: str = "",
         volume_filter: str = "",
+        publisher_filter: str = "",
+        year_from: int = 0,
+        year_to: int = 0,
         shelf: str = "all",
         duplicates_only: bool = False,
     ) -> Tuple[str, List[Any]]:
@@ -660,6 +686,18 @@ class DatabaseManager:
         if volume_filter.strip():
             clauses.append("EXISTS (SELECT 1 FROM locations lv WHERE lv.book_id = b.id AND lv.volume_id = ?)")
             params.append(volume_filter.strip())
+        if publisher_filter.strip():
+            clauses.append("b.publisher = ?")
+            params.append(publisher_filter.strip())
+        if year_from or year_to:
+            # Année = 4 premiers caractères de dc:date (« 2019 », « 2019-05-02 », « 2019-05-02T… »)
+            clauses.append("substr(b.publication_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'")
+            if year_from:
+                clauses.append("CAST(substr(b.publication_date, 1, 4) AS INTEGER) >= ?")
+                params.append(int(year_from))
+            if year_to:
+                clauses.append("CAST(substr(b.publication_date, 1, 4) AS INTEGER) <= ?")
+                params.append(int(year_to))
         if duplicates_only:
             clauses.append("(SELECT COUNT(*) FROM locations ld WHERE ld.book_id = b.id) > 1")
 
@@ -689,6 +727,9 @@ class DatabaseManager:
         language_filter: str = "",
         folder_filter: str = "",
         volume_filter: str = "",
+        publisher_filter: str = "",
+        year_from: int = 0,
+        year_to: int = 0,
         shelf: str = "all",
         duplicates_only: bool = False,
         sort_by: str = "title",
@@ -722,6 +763,9 @@ class DatabaseManager:
             language_filter=language_filter,
             folder_filter=folder_filter,
             volume_filter=volume_filter,
+            publisher_filter=publisher_filter,
+            year_from=year_from,
+            year_to=year_to,
             shelf=shelf_key,
             duplicates_only=duplicates_only,
         )
@@ -759,6 +803,9 @@ class DatabaseManager:
         language_filter: str = "",
         folder_filter: str = "",
         volume_filter: str = "",
+        publisher_filter: str = "",
+        year_from: int = 0,
+        year_to: int = 0,
         shelf: str = "all",
         duplicates_only: bool = False,
         sort_by: str = "title",
@@ -774,6 +821,9 @@ class DatabaseManager:
             language_filter=language_filter,
             folder_filter=folder_filter,
             volume_filter=volume_filter,
+            publisher_filter=publisher_filter,
+            year_from=year_from,
+            year_to=year_to,
             shelf=shelf,
             duplicates_only=duplicates_only,
         )
@@ -786,6 +836,9 @@ class DatabaseManager:
             language_filter=language_filter,
             folder_filter=folder_filter,
             volume_filter=volume_filter,
+            publisher_filter=publisher_filter,
+            year_from=year_from,
+            year_to=year_to,
             shelf=shelf,
             duplicates_only=duplicates_only,
             sort_by=sort_by,
@@ -823,6 +876,21 @@ class DatabaseManager:
             "unread": int(row["unread"] or 0),
             "recently_added": int(row["all_count"] or 0),
         }
+
+    def list_publishers(self) -> List[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT publisher FROM books WHERE TRIM(publisher) != '' ORDER BY publisher COLLATE NOCASE ASC;"
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def list_publication_years(self) -> List[int]:
+        rows = self._conn.execute(
+            """
+            SELECT DISTINCT CAST(substr(publication_date, 1, 4) AS INTEGER) AS y FROM books
+            WHERE substr(publication_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]' ORDER BY y DESC;
+            """
+        ).fetchall()
+        return [int(r[0]) for r in rows if r[0]]
 
     def list_languages(self) -> List[str]:
         rows = self._conn.execute(

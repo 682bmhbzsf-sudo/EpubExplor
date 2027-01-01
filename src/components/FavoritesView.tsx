@@ -50,7 +50,7 @@ export function FavoritesView({favorites, onOpenChapter, onChanged}: FavoritesVi
                   <button
                     type="button"
                     onClick={() => onOpenChapter(fav.book_id, fav.chapter_id!)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white hover:bg-[#173C4A]"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#1F5C70] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white hover:bg-[#184A5B]"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
                     Ouvrir le chapitre

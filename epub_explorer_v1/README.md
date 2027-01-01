@@ -6,17 +6,19 @@
 
 **Application desktop locale de recherche plein texte, d’indexation SQLite FTS5, de lecture sécurisée et de lecture à voix haute pour bibliothèques EPUB sur Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.4-1F5C70?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.5-1F5C70?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#-fonctionnalités)
-[![Tests](https://img.shields.io/badge/tests-64%20OK-2E7D32?style=flat-square)](#-tests-automatisés)
+[![Tests](https://img.shields.io/badge/tests-95%20OK-2E7D32?style=flat-square)](#-tests-automatisés)
 [![Voix](https://img.shields.io/badge/voix-Piper%20neuronal-7C3AED?style=flat-square)](#-voix-de-lecture-à-voix-haute-100--hors-ligne)
 
 </div>
 
 <div align="center">
   <img src="assets/screenshot-qt-workspace.png" alt="Espace de travail EPUB Explorer : bibliothèque, recherche et lecteur avec lecture audio" width="100%" />
+  <br/><br/>
+  <img src="assets/screenshot-qt-workspace-dark.png" alt="Le même espace de travail avec le thème sombre" width="100%" />
 </div>
 
 > [!NOTE]
@@ -34,7 +36,7 @@ sha256sum -c SHA256SUMS
 
 # 2. Installer le paquet et ses dépendances système Debian
 sudo apt update
-sudo apt install ./epub-explorer_1.0.4_all.deb
+sudo apt install ./epub-explorer_1.0.5_all.deb
 
 # 3. Créer le venv utilisateur isolé (ne modifie pas les paquets Python système)
 epub-explorer-setup
@@ -112,7 +114,10 @@ Chaque voix se compose de **deux fichiers** à placer côte à côte : le modèl
 
 Les voix viennent du dépôt public [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) sur Hugging Face. Vous pouvez les **écouter avant de choisir** sur la [page d'échantillons Piper](https://rhasspy.github.io/piper-samples/).
 
-Créez d'abord le dossier des voix et définissez une petite fonction de téléchargement (à coller une fois dans le terminal) :
+> [!TIP]
+> **Le plus simple (1.0.5)** : *Paramètres › Voix de lecture*, choisissez une voix recommandée puis cliquez sur **Télécharger**. Rien n'est téléchargé sans ce clic ; les deux fichiers viennent du dépôt `rhasspy/piper-voices` (HTTPS, Hugging Face uniquement).
+
+En ligne de commande, créez d'abord le dossier des voix et définissez une petite fonction de téléchargement (à coller une fois dans le terminal) :
 
 ```bash
 mkdir -p ~/.local/share/epub-explorer/voices
@@ -201,17 +206,17 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 ### 3️⃣ Utiliser les voix dans le lecteur
 
 1. Ouvrez un livre dans le **Lecteur**.
-2. Choisissez la **langue** du livre dans la barre audio (Français, Anglais, Espagnol, Allemand, Italien ou Toutes langues).
+2. La **langue** de lecture suit celle du livre (option dans les Paramètres) ; vous pouvez la changer dans la barre audio. La voix et la vitesse choisies sont mémorisées pour chaque langue.
 3. Cliquez sur **↻** pour actualiser la liste des voix (ou relancez l'application) : les voix Piper apparaissent sous la forme `Lessac (high) — Piper neuronal [en-US]`.
 4. Cliquez sur **▶ Lire**. Le bouton **Suivi** affiche le panneau des phrases : un clic sur une phrase reprend la lecture à cet endroit.
 
 ### 🧩 Bon à savoir
 
 - **Dossiers lus** : `~/.local/share/epub-explorer/voices` et, pour compatibilité, `~/.local/share/LibreLector/voices`.
-- **Voix multi-locuteurs non prises en charge** : les modèles qui contiennent plusieurs voix (`en_US-libritts-high`, `fr_FR-upmc-medium`, `es_ES-sharvard-medium`…) demandent un numéro de locuteur que l'application ne transmet pas encore. Préférez les voix listées ci-dessus.
+- **Voix multi-locuteurs** (1.0.5) : chaque locuteur d'un modèle (`fr_FR-upmc-medium`, `es_ES-sharvard-medium`…) apparaît comme une voix à part, par exemple `Upmc · Jessica` (12 locuteurs au plus par modèle).
 - **Fréquence audio** : chaque modèle est lu à sa propre fréquence (16 000, 22 050 ou 44 100 Hz), lue dans son `.onnx.json`. Sans ce fichier, la voix est lue à 22 050 Hz et peut sembler accélérée ou ralentie.
 - **Licences** : chaque voix a sa propre licence (voir le fichier `MODEL_CARD` de la voix sur Hugging Face). Vérifiez-la avant toute diffusion d'enregistrements.
-- **Supprimer une voix** : effacez ses deux fichiers `.onnx` et `.onnx.json`, puis cliquez sur **↻**.
+- **Supprimer une voix** : *Paramètres › Voix de lecture › Supprimer la voix…* (les deux fichiers partent à la corbeille), ou effacez-les à la main puis cliquez sur **↻**.
 - **Espace disque** : de 25 à 130 Mo par voix.
 
 ### 🛠️ Dépannage audio
@@ -234,7 +239,7 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 | `epub-explorer-setup` / `./install.sh` | Crée/met à jour l’environnement virtuel Python isolé |
 | `epub-explorer-cli` | Interface CLI JSON (stdlib Python 3) |
 | `epub-explorer-backup` / `./backup.sh` | Sauvegarde SQLite en ligne vérifiée (`PRAGMA integrity_check`) |
-| `./build_deb.sh [dossier_sortie]` | Construit le paquet Debian `epub-explorer_1.0.4_all.deb` et `SHA256SUMS` |
+| `./build_deb.sh [dossier_sortie]` | Construit le paquet Debian `epub-explorer_1.0.5_all.deb` et `SHA256SUMS` |
 
 ---
 
@@ -242,7 +247,7 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 
 ```bash
 # Avec le venv installé
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests   # 64 réussis, 4 ignorés (1.0.4)
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests   # 95 réussis, 5 ignorés (1.0.5)
 
 # Ou avec Python 3 système (moteur stdlib compatible)
 PYTHONPATH=. python3 -m unittest discover -s tests -v
@@ -293,6 +298,12 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer
 - Sauvegarde en ligne SQLite atomique (`PRAGMA integrity_check`) et restauration vérifiée (`epub-explorer-cli restore`).
 - Interface 1.0.3 : espace de travail à trois zones (Bibliothèque | Résultats | Lecteur), style Fusion, icônes vectorielles, barre du lecteur en groupes, logo de l’application dans le dock (identifiant de bureau `epub-explorer`).
 - Lecture à voix haute par phrases entières (y compris EPUB issus d’un PDF), voix Piper `high` préférées, fréquence audio propre à chaque voix.
+- **1.0.5** :
+  - thème Clair / Sombre / Système ; raccourcis clavier (`F1` pour la liste) ;
+  - fenêtre dès 888 px de large ; disposition des zones mémorisée ;
+  - voix gérées dans les Paramètres (liste, suppression, téléchargement à la demande, voix multi-locuteurs), langue choisie d’après le livre, voix et vitesse mémorisées par langue ;
+  - ordre de lecture des pages issues d’un PDF (colonnes, légendes, notes) et surlignage de la phrase entière ;
+  - fichiers introuvables relocalisables, filtres éditeur et année, export des favoris (Markdown / CSV / JSON), polices obscurcies (IDPF / Adobe), option de suivi des liens symboliques, page de manuel `epub-explorer(1)`.
 
 ## 🧭 Feuille de route
 
@@ -302,5 +313,6 @@ Voir le détail exhaustif dans [CONTEXT.md](CONTEXT.md).
 
 - Les livres protégés par DRM sont volontairement ignorés et signalés comme non pris en charge.
 - Les fichiers EPUB dépassant 250 Mio ou présentant un ratio de compression suspect sont rejetés par sécurité.
-- Les voix Piper multi-locuteurs (`libritts`, `upmc`, `sharvard`…) ne sont pas encore prises en charge.
+- Les modèles Piper de plus de 12 locuteurs (`libritts`) n’exposent que leurs 12 premiers locuteurs.
+- Pages issues d’un PDF : les nuages de mots et schémas de texte sont écartés de la lecture à voix haute ; les ligatures dessinées par une police privée (« ff », « fi ») peuvent apparaître comme une espace.
 - La recherche sémantique locale est optionnelle (`requirements-semantic.txt`, `docs/SEMANTIC_SEARCH.md`) et n’effectue **aucun téléchargement automatique** (`local_files_only=True`). Sans `sentence-transformers` ni modèle local, le moteur bascule proprement sur FTS5.

@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from ..database import DatabaseManager
+from ..export import EXPORT_FORMATS, export_favorites
+from .widgets import set_button_icon
 
 
 class FavoritesView(QWidget):
@@ -49,6 +54,11 @@ class FavoritesView(QWidget):
         del_btn.clicked.connect(self._delete_selected)
         buttons.addWidget(del_btn)
         buttons.addStretch(1)
+        self.export_btn = QPushButton("Exporter…")
+        set_button_icon(self.export_btn, "export")
+        self.export_btn.setToolTip("Enregistrer tous les passages favoris en Markdown, CSV ou JSON")
+        self.export_btn.clicked.connect(self._export)
+        buttons.addWidget(self.export_btn)
         layout.addLayout(buttons)
 
     def refresh(self) -> None:
@@ -58,6 +68,27 @@ class FavoritesView(QWidget):
             item = QListWidgetItem(label)
             item.setData(256, fav)
             self.list_widget.addItem(item)
+
+    def _export(self) -> None:
+        rows = self.db.list_favorites()
+        if not rows:
+            QMessageBox.information(self, "Exporter les favoris", "Aucun passage favori à exporter.")
+            return
+        filters = ";;".join(EXPORT_FORMATS.values())
+        default = str(Path.home() / "favoris-epub-explorer.md")
+        path, chosen = QFileDialog.getSaveFileName(self, "Exporter les favoris", default, filters)
+        if not path:
+            return
+        fmt = Path(path).suffix.lower().lstrip(".")
+        if fmt not in EXPORT_FORMATS:
+            fmt = next((k for k, v in EXPORT_FORMATS.items() if v == chosen), "md")
+            path = f"{path}.{fmt}"
+        try:
+            Path(path).write_text(export_favorites(rows, fmt), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export impossible", str(exc))
+            return
+        QMessageBox.information(self, "Favoris exportés", f"{len(rows)} passage(s) enregistré(s) dans :\n{path}")
 
     def _open_selected(self) -> None:
         item = self.list_widget.currentItem()

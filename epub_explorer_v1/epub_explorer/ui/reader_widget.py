@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import html
+import json
 import urllib.parse
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -36,28 +37,102 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import AppConfig, ConfigManager
 from ..database import DatabaseManager
 from ..reader_service import EpubReaderService
 from ..search_engine import compile_fts_query
 from ..text_processor import find_chapter_occurrences
 from .flow_layout import FlowLayout, flow_widget
+from .theme import token
 from .widgets import set_button_icon, tool_button, tool_group
 from ..tts_engine import (
     LocalTTSPlayer,
     Sentence,
     TTSVoice,
     discover_local_voices,
+    locate_sentence,
     pick_best_voice,
     split_sentences,
 )
+from ..voice_catalog import LANGUAGE_NAMES
 
 EPUB_SCHEME = b"epub"
 EPUB_SCHEME_STR = "epub"
+
+# Surlignage de la phrase lue, exécuté dans le monde isolé ApplicationWorld de Qt WebEngine :
+# le JavaScript du livre reste désactivé (JavascriptEnabled ne concerne que le MainWorld), seul ce
+# script de l'application lit le DOM. La phrase est retrouvée par son « squelette » (lettres et
+# chiffres en minuscules) pour traverser les blocs d'une page issue d'un PDF, puis surlignée en
+# entier avec l'API CSS Custom Highlight, sans modifier le document.
+TTS_HIGHLIGHT_JS = r"""
+(function (sentence, ratio, clear) {
+  try {
+    if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return false;
+    if (clear) { CSS.highlights.delete('ee-tts'); window.__eeLast = -1; return true; }
+    const isWord = (ch) => /[\p{L}\p{N}]/u.test(ch);
+    const body = document.body;
+    if (!body) return false;
+    let idx = window.__eeIndex;
+    if (!idx || idx.doc !== document || idx.len !== body.textContent.length) {
+      const nodes = [], skel = [], map = [];
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          const el = n.parentElement;
+          if (!el || el.closest('script,style,title,noscript')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const data = n.data, ni = nodes.length;
+        nodes.push(n);
+        for (let i = 0; i < data.length; i++) {
+          const ch = data[i];
+          if (isWord(ch)) { skel.push(ch.toLowerCase()[0]); map.push(ni, i); }
+        }
+      }
+      idx = window.__eeIndex = { doc: document, len: body.textContent.length, nodes, skel: skel.join(''), map };
+      window.__eeLast = -1;
+      if (!window.__eeSheet || window.__eeSheet.doc !== document) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('::highlight(ee-tts){background-color:#FDE68A;color:#111827;}');
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        window.__eeSheet = { doc: document };
+      }
+    }
+    let needle = '';
+    for (const ch of sentence) if (isWord(ch)) needle += ch.toLowerCase()[0];
+    if (needle.length < 2) return false;
+    const hay = idx.skel;
+    for (const probe of [needle, needle.slice(0, 40)]) {
+      const starts = [];
+      for (let p = hay.indexOf(probe); p !== -1; p = hay.indexOf(probe, p + 1)) starts.push(p);
+      if (!starts.length) continue;
+      const last = window.__eeLast ?? -1;
+      const target = ratio * hay.length;
+      const next = starts.find((st) => st >= last);
+      const start = (last >= 0 && next !== undefined) ? next
+        : starts.reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a);
+      const end = Math.min(start + needle.length, hay.length) - 1;
+      const range = document.createRange();
+      range.setStart(idx.nodes[idx.map[2 * start]], idx.map[2 * start + 1]);
+      range.setEnd(idx.nodes[idx.map[2 * end]], idx.map[2 * end + 1] + 1);
+      CSS.highlights.set('ee-tts', new Highlight(range));
+      window.__eeLast = end + 1;
+      const rect = range.getBoundingClientRect();
+      const h = window.innerHeight || document.documentElement.clientHeight;
+      if (rect.top < 48 || rect.bottom > h - 48) window.scrollBy(0, rect.top - h / 3);
+      return true;
+    }
+    return false;
+  } catch (e) { return false; }
+})(%s, %s, %s)
+"""
 
 try:
     from PySide6.QtWebEngineCore import (  # type: ignore
         QWebEnginePage,
         QWebEngineProfile,
+        QWebEngineScript,
         QWebEngineSettings,
         QWebEngineUrlRequestInfo,
         QWebEngineUrlRequestInterceptor,
@@ -230,9 +305,17 @@ class ReaderWidget(QWidget):
     _tts_finished_sig = Signal()
     _tts_error_sig = Signal(str)
 
-    def __init__(self, db: DatabaseManager, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        db: DatabaseManager,
+        parent: Optional[QWidget] = None,
+        config: Optional[AppConfig] = None,
+        config_manager: Optional[ConfigManager] = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
+        self._config = config
+        self._config_manager = config_manager
         self.service = EpubReaderService()
         self._book_id: Optional[int] = None
         self._chapters: List[Dict[str, object]] = []
@@ -385,18 +468,19 @@ class ReaderWidget(QWidget):
         )
 
         self.tts_lang_combo = QComboBox()
-        self.tts_lang_combo.addItem("Français", "fr")
-        self.tts_lang_combo.addItem("Anglais", "en")
-        self.tts_lang_combo.addItem("Espagnol", "es")
-        self.tts_lang_combo.addItem("Allemand", "de")
-        self.tts_lang_combo.addItem("Italien", "it")
-        self.tts_lang_combo.addItem("Toutes langues", "all")
-        self.tts_lang_combo.setToolTip("Filtrer les voix système par langue")
+        self._fill_language_combo([])
+        self.tts_lang_combo.setToolTip(
+            "Langue de lecture (choisie automatiquement d'après la langue du livre)"
+        )
         self.tts_lang_combo.currentIndexChanged.connect(self._populate_voices_for_lang)
 
         self.tts_voice_combo = QComboBox()
         self.tts_voice_combo.setMaximumWidth(320)
-        self.tts_voice_combo.setToolTip("Meilleure voix hors ligne détectée automatiquement (Piper > Speech Dispatcher > eSpeak)")
+        self.tts_voice_combo.setToolTip(
+            "Voix hors ligne : la meilleure est choisie automatiquement (Piper > Speech Dispatcher > eSpeak) ; "
+            "un autre choix est mémorisé pour cette langue"
+        )
+        self.tts_voice_combo.currentIndexChanged.connect(self._remember_voice_choice)
 
         self.tts_refresh_btn = tool_button("refresh", "Actualiser la liste des voix locales")
         self.tts_refresh_btn.clicked.connect(self._refresh_voices)
@@ -405,7 +489,8 @@ class ReaderWidget(QWidget):
         for val in (0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0):
             self.tts_speed_combo.addItem(f"{val:g}×", val)
         self.tts_speed_combo.setCurrentIndex(2)
-        self.tts_speed_combo.setToolTip("Vitesse de lecture audio")
+        self.tts_speed_combo.setToolTip("Vitesse de lecture audio (mémorisée pour chaque langue)")
+        self.tts_speed_combo.currentIndexChanged.connect(self._remember_speed_choice)
         # Listes déroulantes rétrécissables : en zone étroite le texte est tronqué plutôt que
         # d'imposer sa largeur au lecteur (et donc à la fenêtre) ; largeur naturelle sinon
         for combo, min_width in (
@@ -427,7 +512,11 @@ class ReaderWidget(QWidget):
         self.toc_list.setObjectName("TocList")
         self.toc_list.setMinimumWidth(150)
         self.toc_list.setMaximumWidth(320)
+        # Titres longs affichés en entier : retour à la ligne, jamais d'élision, hauteur par élément
         self.toc_list.setWordWrap(True)
+        self.toc_list.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.toc_list.setUniformItemSizes(False)
+        self.toc_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.toc_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.toc_list.currentRowChanged.connect(self._on_toc_selected)
         self.splitter.addWidget(self.toc_list)
@@ -445,6 +534,8 @@ class ReaderWidget(QWidget):
             self._profile.installUrlSchemeHandler(EPUB_SCHEME, self._scheme_handler)
 
             page = _SandboxedEpubPage(self._profile, self.web_view)
+            # Fond de la page vide (avant le premier chapitre) aux couleurs de l'interface
+            page.setBackgroundColor(QColor(token("SURFACE")))
             page.chapter_link_clicked.connect(self._sync_toc_from_href)
             if hasattr(page, "scrollPositionChanged"):
                 page.scrollPositionChanged.connect(self._on_web_scroll_changed)
@@ -490,8 +581,84 @@ class ReaderWidget(QWidget):
 
     # ── Voix TTS locales ──────────────────────────────────────────────────────
 
+    _BASE_LANGUAGES = ("fr", "en", "es", "de", "it")
+    # Codes ISO 639-2 fréquents dans dc:language
+    _ISO3_TO_ISO1 = {
+        "fra": "fr", "fre": "fr", "eng": "en", "spa": "es", "deu": "de", "ger": "de",
+        "ita": "it", "por": "pt", "nld": "nl", "dut": "nl", "pol": "pl", "rus": "ru",
+    }
+
+    def _fill_language_combo(self, voices: List[TTSVoice]) -> None:
+        """Langues usuelles + toute langue d'une voix installée (ex. portugais), puis « Toutes »."""
+        current = str(self.tts_lang_combo.currentData() or "fr")
+        codes = list(self._BASE_LANGUAGES)
+        for v in voices:
+            code = v.lang.split("-")[0].lower()
+            if code and code not in codes:
+                codes.append(code)
+        self.tts_lang_combo.blockSignals(True)
+        self.tts_lang_combo.clear()
+        for code in codes:
+            self.tts_lang_combo.addItem(LANGUAGE_NAMES.get(code, code), code)
+        self.tts_lang_combo.addItem("Toutes langues", "all")
+        idx = self.tts_lang_combo.findData(current)
+        self.tts_lang_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.tts_lang_combo.blockSignals(False)
+
+    def _save_config(self) -> None:
+        if self._config is not None and self._config_manager is not None:
+            try:
+                self._config_manager.save(self._config)
+            except OSError:
+                pass
+
+    def _remember_voice_choice(self) -> None:
+        voice = self._current_voice()
+        lang = str(self.tts_lang_combo.currentData() or "")
+        if self._config is None or voice is None or not lang:
+            return
+        if self._config.tts_voice_by_lang.get(lang) != voice.id:
+            self._config.tts_voice_by_lang[lang] = voice.id
+            self._save_config()
+
+    def _remember_speed_choice(self) -> None:
+        lang = str(self.tts_lang_combo.currentData() or "")
+        if self._config is None or not lang:
+            return
+        speed = self._current_speed()
+        if self._config.tts_speed_by_lang.get(lang) != speed:
+            self._config.tts_speed_by_lang[lang] = speed
+            self._save_config()
+
+    def book_language_code(self, raw: str) -> str:
+        """Code de langue court (« fr ») à partir de dc:language (« fr-FR », « fre », « French »)."""
+        value = (raw or "").strip().lower().replace("_", "-")
+        if not value:
+            return ""
+        head = value.split("-")[0]
+        if head in self._ISO3_TO_ISO1:
+            return self._ISO3_TO_ISO1[head]
+        if len(head) == 2 and head.isalpha():
+            return head
+        names = {name.lower(): code for code, name in LANGUAGE_NAMES.items()}
+        names.update({"french": "fr", "english": "en", "spanish": "es", "german": "de", "italian": "it"})
+        return names.get(head, "")
+
+    def _apply_book_language(self, raw_language: str) -> None:
+        if self._config is not None and not self._config.tts_auto_language:
+            return
+        code = self.book_language_code(raw_language)
+        idx = self.tts_lang_combo.findData(code) if code else -1
+        if idx >= 0 and idx != self.tts_lang_combo.currentIndex():
+            self.tts_lang_combo.setCurrentIndex(idx)
+
+    def refresh_voices(self) -> None:
+        """Relit les voix installées (appelé aussi après un ajout / une suppression dans les Paramètres)."""
+        self._refresh_voices()
+
     def _refresh_voices(self) -> None:
         self._all_voices = discover_local_voices()
+        self._fill_language_combo(self._all_voices)
         self._populate_voices_for_lang()
 
     def _populate_voices_for_lang(self) -> None:
@@ -510,10 +677,12 @@ class ReaderWidget(QWidget):
             self.tts_voice_combo.addItem(v.label, v)
 
         best = pick_best_voice(filtered, preferred_lang=lang_code)
-        if best is not None:
+        remembered = (self._config.tts_voice_by_lang.get(lang_code) if self._config else None) or ""
+        chosen = next((v for v in filtered if v.id == remembered), None) or best
+        if chosen is not None:
             for idx in range(self.tts_voice_combo.count()):
                 item_voice = self.tts_voice_combo.itemData(idx)
-                if item_voice == best:
+                if item_voice == chosen:
                     self.tts_voice_combo.setCurrentIndex(idx)
                     break
         else:
@@ -524,6 +693,14 @@ class ReaderWidget(QWidget):
         self.tts_prev_btn.setEnabled(has_voice)
         self.tts_next_btn.setEnabled(has_voice)
         self.tts_voice_combo.blockSignals(False)
+
+        saved_speed = self._config.tts_speed_by_lang.get(lang_code) if self._config else None
+        if saved_speed is not None:
+            idx = self.tts_speed_combo.findData(float(saved_speed))
+            if idx >= 0:
+                self.tts_speed_combo.blockSignals(True)
+                self.tts_speed_combo.setCurrentIndex(idx)
+                self.tts_speed_combo.blockSignals(False)
 
     def _current_voice(self) -> Optional[TTSVoice]:
         data = self.tts_voice_combo.currentData()
@@ -638,7 +815,7 @@ class ReaderWidget(QWidget):
         self.sentence_list.blockSignals(False)
 
         # 2) Surligner et défiler automatiquement DANS le vrai rendu EPUB (sans JavaScript !)
-        self._highlight_sentence_in_view(sentence.highlight_text)
+        self._highlight_sentence_in_view(sentence)
 
         # 3) Mettre à jour la progression réelle depuis l'index de phrase lu
         if len(self._sentences) > 1:
@@ -651,35 +828,58 @@ class ReaderWidget(QWidget):
             f"Lecture audio locale (hors ligne) · Phrase {idx + 1} / {len(self._sentences)} — {sentence.text[:90]}"
         )
 
-    def _highlight_sentence_in_view(self, sentence_text: str) -> None:
-        # Utiliser un extrait suffisant mais court pour résister aux coupures inline (sup/sub/em)
-        snippet = " ".join(sentence_text.split()).strip()
-        if len(snippet) > 90:
-            words = snippet.split(" ")
-            snippet = " ".join(words[:12])
-        if not snippet:
-            return
+    def _sentence_ratio(self, sentence: Sentence) -> float:
+        total = self._sentences[-1].char_end if self._sentences else 0
+        return max(0.0, min(1.0, sentence.char_start / float(total))) if total else 0.0
 
+    def _highlight_sentence_in_view(self, sentence: Sentence) -> None:
         if self.web_view is not None:
-            # findText est géré nativement par Chromium même avec JavascriptEnabled=False
-            self.web_view.findText(snippet)
-        elif self.text_browser is not None:
+            # Phrase entière, même répartie sur plusieurs blocs (monde isolé, JS du livre désactivé)
+            script = TTS_HIGHLIGHT_JS % (json.dumps(sentence.text), f"{self._sentence_ratio(sentence):.4f}", "false")
+            self.web_view.page().runJavaScript(
+                script,
+                QWebEngineScript.ScriptWorldId.ApplicationWorld,
+                lambda ok, s=sentence: self._on_sentence_highlighted(bool(ok), s),
+            )
+            return
+        if self.text_browser is not None:
             doc = self.text_browser.document()
-            cursor = doc.find(snippet)
-            if not cursor.isNull():
-                fmt = QTextCharFormat()
-                fmt.setBackground(QColor("#FEF08A"))
-                fmt.setForeground(QColor("#181C22"))
-                sel = QTextEdit.ExtraSelection()
-                sel.cursor = cursor
-                sel.format = fmt
-                self.text_browser.setExtraSelections([sel])
-                self.text_browser.setTextCursor(cursor)
-                self.text_browser.ensureCursorVisible()
+            found = locate_sentence(doc.toPlainText(), sentence.text, self._sentence_ratio(sentence))
+            if found is None:
+                return
+            cursor = QTextCursor(doc)
+            cursor.setPosition(found[0])
+            cursor.setPosition(found[1], QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setBackground(QColor("#FDE68A"))
+            fmt.setForeground(QColor("#111827"))
+            sel = QTextEdit.ExtraSelection()
+            sel.cursor = cursor
+            sel.format = fmt
+            self.text_browser.setExtraSelections([sel])
+            visible = QTextCursor(doc)
+            visible.setPosition(found[0])
+            self.text_browser.setTextCursor(visible)
+            self.text_browser.ensureCursorVisible()
+
+    def _on_sentence_highlighted(self, ok: bool, sentence: Sentence) -> None:
+        if ok or self.web_view is None:
+            if ok and self.web_view is not None:
+                self.web_view.findText("")
+            return
+        # Repli : recherche native de Chromium sur le premier morceau visible de la phrase
+        snippet = " ".join(sentence.highlight_text.split()).strip()
+        if len(snippet) > 90:
+            snippet = " ".join(snippet.split(" ")[:12])
+        if snippet:
+            self.web_view.findText(snippet)
 
     def _clear_reader_sentence_highlight(self) -> None:
         if self.web_view is not None:
             self.web_view.findText("")
+            self.web_view.page().runJavaScript(
+                TTS_HIGHLIGHT_JS % ('""', "0", "true"), QWebEngineScript.ScriptWorldId.ApplicationWorld
+            )
         elif self.text_browser is not None:
             self.text_browser.setExtraSelections([])
 
@@ -844,8 +1044,8 @@ class ReaderWidget(QWidget):
                 if bar is not None and bar.maximum() > 0:
                     bar.setValue(int(round(ratio * bar.maximum())))
             elif self.web_view is not None and self._sentences:
-                # Sans JavaScript, Chromium findText permet de se repositionner sur la phrase sauvegardée
-                self._highlight_sentence_in_view(self._sentences[self._active_sentence_index].text)
+                # Se repositionner sur la phrase sauvegardée (surlignage isolé, repli findText)
+                self._highlight_sentence_in_view(self._sentences[self._active_sentence_index])
         finally:
             self._suppress_position_save = False
 
@@ -880,6 +1080,7 @@ class ReaderWidget(QWidget):
             return
 
         self._book_id = book_id
+        self._apply_book_language(str(book.get("language") or ""))
         self._chapters = list(book.get("chapters") or [])
         self._highlight_query = highlight_query
         self.search_input.setText(highlight_query)
@@ -1105,6 +1306,42 @@ class ReaderWidget(QWidget):
             self._pending_restore_position = None
             self._highlight_query = self.search_input.text().strip()
             self._render_active_chapter()
+
+    def apply_ui_theme(self) -> None:
+        """Après un changement de thème : fond de la vue web vide, icônes déjà recolorées."""
+        if self.web_view is not None:
+            self.web_view.page().setBackgroundColor(QColor(token("SURFACE")))
+
+    # ── API des raccourcis clavier ────────────────────────────────────────────
+
+    def has_book(self) -> bool:
+        return self._book_id is not None and bool(self._chapters)
+
+    def prev_chapter(self) -> None:
+        self._prev_chapter()
+
+    def next_chapter(self) -> None:
+        self._next_chapter()
+
+    def toggle_play_pause(self) -> None:
+        if self.has_book() and self.tts_play_btn.isEnabled():
+            self._tts_toggle_play_pause()
+
+    def stop_reading(self) -> None:
+        self._tts_stop()
+
+    def change_font_size(self, delta: int) -> None:
+        self.font_spin.setValue(self.font_spin.value() + delta)
+
+    def focus_book_search(self) -> None:
+        self.search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search_input.selectAll()
+
+    def toggle_fullscreen(self) -> None:
+        self._toggle_fullscreen()
+
+    def is_fullscreen(self) -> bool:
+        return self._is_fullscreen
 
     def _prev_chapter(self) -> None:
         if self._active_chapter_index > 0:

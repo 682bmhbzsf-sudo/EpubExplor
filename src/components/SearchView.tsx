@@ -207,13 +207,13 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Rechercher un mot, une expression exacte ou AND / OR / NOT…"
-              className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-4 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1F4E5F] focus:ring-2 focus:ring-[#1F4E5F]/15 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-4 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1F5C70] focus:ring-2 focus:ring-[#1F5C70]/15 focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="shrink-0 rounded-lg bg-[#1F4E5F] px-5 py-2.5 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A] disabled:opacity-60"
+            className="shrink-0 rounded-lg bg-[#1F5C70] px-5 py-2.5 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-[#184A5B] disabled:opacity-60"
           >
             {loading ? 'Recherche…' : 'Rechercher'}
           </button>
@@ -251,7 +251,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                 }}
                 className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   engine === opt.value
-                    ? 'bg-white text-[#1F4E5F] shadow-xs'
+                    ? 'bg-white text-[#1F5C70] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -265,7 +265,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
           <select
             value={bookId ?? ''}
             onChange={(e) => setBookId(e.target.value ? Number(e.target.value) : null)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F5C70] focus:outline-none"
           >
             <option value="">Toute la bibliothèque</option>
             {books.map((b) => (
@@ -279,19 +279,19 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
             value={authorFilter}
             onChange={(e) => setAuthorFilter(e.target.value)}
             placeholder="Filtrer par auteur…"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#1F4E5F] focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#1F5C70] focus:outline-none"
           />
           <input
             type="text"
             value={titleFilter}
             onChange={(e) => setTitleFilter(e.target.value)}
             placeholder="Filtrer par titre…"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#1F4E5F] focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#1F5C70] focus:outline-none"
           />
           <select
             value={languageFilter}
             onChange={(e) => setLanguageFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1F5C70] focus:outline-none"
           >
             <option value="">Toutes les langues</option>
             {languages.map((lang) => (
@@ -311,7 +311,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                 setStatusFilter(e.target.value);
                 if (query.trim()) void executeSearch(query, mode, 1, {status: e.target.value});
               }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#1F5C70] focus:outline-none"
             >
               <option value="">Tous statuts</option>
               <option value="in_progress">En cours</option>
@@ -329,7 +329,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                 setSortBy(nextSort);
                 if (query.trim()) void executeSearch(query, mode, 1, {sort: nextSort});
               }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#1F4E5F] focus:outline-none"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#1F5C70] focus:outline-none"
             >
               <option value="relevance">Tri : Pertinence</option>
               <option value="title">Tri : Titre</option>
@@ -346,7 +346,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                 setGroupByBook(e.target.checked);
                 if (query.trim()) void executeSearch(query, mode, 1, {groupByBook: e.target.checked});
               }}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F4E5F] focus:ring-[#1F4E5F]"
+              className="h-3.5 w-3.5 rounded border-slate-300 text-[#1F5C70] focus:ring-[#1F5C70]"
             />
             Regrouper par livre
           </label>
@@ -363,7 +363,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                 setMode(ex.mode);
                 void executeSearch(ex.q, ex.mode, 1);
               }}
-              className="font-mono text-[#1F4E5F] underline-offset-2 hover:underline"
+              className="font-mono text-[#1F5C70] underline-offset-2 hover:underline"
             >
               {ex.label}
             </button>
@@ -428,7 +428,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                         {hit.title}
                       </h2>
                       <div className="text-xs text-slate-500 tabular-nums">
-                        <span className="font-medium text-[#1F4E5F]">{originLabel(hit.origin)}</span>
+                        <span className="font-medium text-[#1F5C70]">{originLabel(hit.origin)}</span>
                         {scoreParts.length > 0 && (
                           <>
                             <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
@@ -472,7 +472,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                       <button
                         type="button"
                         onClick={() => onOpenChapter(hit.book_id, hit.chapter_id, query, occState ? occState.index : 0)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4E5F] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#173C4A]"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#1F5C70] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#184A5B]"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
                         Ouvrir le chapitre
@@ -504,7 +504,7 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                           </button>
-                          <span className="px-1.5 font-mono text-[11px] font-medium text-[#1F4E5F] tabular-nums">
+                          <span className="px-1.5 font-mono text-[11px] font-medium text-[#1F5C70] tabular-nums">
                             {occCurrent} / {occTotal}
                           </span>
                           <button
@@ -556,19 +556,19 @@ export function SearchView({books, languages, onOpenChapter, onFavoriteAdded}: S
           <h2 className="text-sm font-semibold text-slate-900">Syntaxe prise en charge</h2>
           <dl className="mt-3 grid grid-cols-1 gap-x-8 gap-y-3 text-sm @xl:grid-cols-2">
             <div>
-              <dt className="font-mono text-xs text-[#1F4E5F]">pierre sèche</dt>
+              <dt className="font-mono text-xs text-[#1F5C70]">pierre sèche</dt>
               <dd className="text-xs text-slate-600">Mode « Expression exacte » pour une suite de mots précise.</dd>
             </div>
             <div>
-              <dt className="font-mono text-xs text-[#1F4E5F]">bibliotheque</dt>
+              <dt className="font-mono text-xs text-[#1F5C70]">bibliotheque</dt>
               <dd className="text-xs text-slate-600">Retrouve aussi « bibliothèque », « Bibliothèque » et « BIBLIOTHÈQUE ».</dd>
             </div>
             <div>
-              <dt className="font-mono text-xs text-[#1F4E5F]">courants AND salinite</dt>
+              <dt className="font-mono text-xs text-[#1F5C70]">courants AND salinite</dt>
               <dd className="text-xs text-slate-600">Opérateurs booléens AND, OR et exclusion NOT.</dd>
             </div>
             <div>
-              <dt className="font-mono text-xs text-[#1F4E5F]">memoire -ocean</dt>
+              <dt className="font-mono text-xs text-[#1F5C70]">memoire -ocean</dt>
               <dd className="text-xs text-slate-600">Exclusion directe d&apos;un terme avec le préfixe tiret.</dd>
             </div>
           </dl>

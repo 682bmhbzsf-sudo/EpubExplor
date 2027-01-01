@@ -3,6 +3,40 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
+## [1.0.5] — 2027-01-01 (Thème sombre et voix à la carte)
+
+Paquet `releases/v1.0.5/epub-explorer_1.0.5_all.deb`.
+
+### Ajouté
+- **Voix multi-locuteurs** : chaque locuteur d'un modèle Piper (`num_speakers`, `speaker_id_map`) devient une voix à part (« Upmc · Jessica »), lue avec `--speaker N` (12 locuteurs au plus par modèle).
+- **Gestion des voix dans les Paramètres** : liste des voix installées (langue, qualité, fréquence, taille), suppression vers la corbeille, ouverture du dossier, et téléchargement **uniquement sur clic** de 16 voix recommandées (FR, EN, DE, ES, IT) depuis le dépôt public `rhasspy/piper-voices` (HTTPS, domaines `huggingface.co` / `hf.co` seulement, fichier `.part` puis renommage, annulation possible).
+- **Langue de lecture d'après le livre** (option), **voix et vitesse mémorisées par langue**.
+- **Thème sombre** : choix Clair / Sombre / Système dans Paramètres › Apparence, appliqué sans redémarrer ; en mode Système, suit le bureau (Qt ≥ 6.5).
+- **Raccourcis clavier** : Ctrl+K, Ctrl+F, ← / → et Alt+← / Alt+→, Espace, Échap, F11, Ctrl+ / Ctrl−, Ctrl+1 / 2 / 3, Ctrl+, et F1 (liste des raccourcis). Les touches seules restent au champ de saisie qui a le focus.
+- **Disposition mémorisée** : largeurs et zones repliées de l'espace de travail retrouvées au démarrage.
+- **Fichiers introuvables** (Bibliothèque) : relocaliser un livre déplacé ou renommé (vérification SHA-256) ou le retirer de la base.
+- **Filtres Éditeur et Année de publication** (décennies puis années) et tri par date de publication.
+- **Export des passages favoris** en Markdown, CSV (formules de tableur neutralisées) ou JSON.
+- **Option « Suivre les liens symboliques »** dans Paramètres › Scan des dossiers.
+- **Polices obscurcies** (IDPF EPUB 3 et Adobe) désobscurcies à la lecture, d'après `META-INF/encryption.xml` ; les ressources protégées par un vrai DRM ne sont pas touchées.
+
+### Modifié
+- **Livres issus d'un PDF (pdf2htmlEX)** : texte remis dans l'ordre de lecture d'après la mise en page (bandes horizontales, colonnes, exposants recollés) ; légendes, notes et fragments de figures écartés. Sur un atlas de 192 pages : 10 876 → 4 863 phrases, colonnes lues dans l'ordre.
+- **Surlignage de la phrase entière** dans le lecteur (API CSS Custom Highlight, script isolé du livre : le JavaScript des EPUB reste désactivé), y compris à cheval sur plusieurs blocs.
+- **Fenêtre plus étroite** : sous 1180 px, la barre latérale ne garde que ses icônes ; largeur minimale 1045 → 888 px.
+- Bouton **Filtres** à icône ; **titres longs de la table des matières** affichés en entier.
+- **Atelier web** : mêmes couleurs que l'application de bureau (accent `#1F5C70`) ; recollage des lignes PDF porté dans `src/lib/sentences.ts` ; `esbuild ^0.28` (aligné sur Vite 8, `npm install` échouait).
+
+### Corrigé
+- **Recherche** : un accent saisi en NFD (e + accent combinant) ne coupe plus le mot en deux.
+
+### Paquet et outillage
+- Page de manuel `epub-explorer(1)`, `changelog.Debian.gz`, copyright DEP-5 complet, champ `Homepage`, droits normalisés, lanceurs en `#!/bin/bash`, `build_deb.sh` exécutable.
+- **Intégration continue GitHub Actions** : compilation, ruff, pytest offscreen, construction du `.deb` et lintian ; atelier web : lint, tests, build.
+
+### Tests
+- `test_voices.py`, `test_pdf_layout.py`, `test_robustness.py` ; thème, disposition et raccourcis dans `test_workspace_ui.py`. **95 réussis, 5 ignorés** ; atelier web 12 / 12.
+
 ## [1.0.4] — 2027-01-01 (Voix à la bonne vitesse)
 
 Paquet `releases/v1.0.4/epub-explorer_1.0.4_all.deb`.

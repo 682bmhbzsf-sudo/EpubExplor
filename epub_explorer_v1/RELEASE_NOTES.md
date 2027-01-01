@@ -1,3 +1,28 @@
+# EPUB Explorer 1.0.5 — Thème sombre et voix à la carte
+
+**Date :** 2027-01-01  
+**Paquet Debian :** `epub-explorer_1.0.5_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour de la 1.0.4 (aucune migration de base, données utilisateur conservées) :
+
+- **thème sombre** (Clair / Sombre / Système) et **raccourcis clavier** (F1 pour la liste) ;
+- **voix gérées dans les Paramètres** : liste, suppression, téléchargement à la demande de 16 voix, voix multi-locuteurs, langue choisie d'après le livre, voix et vitesse mémorisées par langue ;
+- **livres issus d'un PDF lus dans le bon ordre** (colonnes, légendes et notes écartées) et **phrase entière surlignée** pendant la lecture ;
+- fenêtre utilisable dès 888 px de large, disposition des zones mémorisée ;
+- livres déplacés relocalisables, filtres éditeur et année, export des favoris (Markdown, CSV, JSON), polices obscurcies affichées ;
+- page de manuel `man epub-explorer`.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.5_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
 # EPUB Explorer 1.0.4 — Voix à la bonne vitesse
 
 **Date :** 2027-01-01  

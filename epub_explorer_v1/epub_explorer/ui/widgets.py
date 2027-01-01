@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QSize
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from .icons import icon, icon_with_gap
-from .theme import ACCENT, CONTROL_H, ICON_COLOR
+from .theme import CONTROL_H, token
 
 
 def tool_button(
@@ -33,16 +33,27 @@ def tool_button(
     return btn
 
 
-def set_button_icon(btn: QPushButton, icon_name: str, primary: bool = False) -> None:
-    """Icône du bouton ; avec un libellé, une marge la sépare du texte."""
-    color = "#FFFFFF" if primary else ICON_COLOR
-    active = "" if primary else ACCENT
+def set_button_icon(btn: QAbstractButton, icon_name: str, primary: bool = False) -> None:
+    """Icône du bouton, aux couleurs du thème actif ; avec un libellé, une marge la sépare du texte."""
+    color = token("ON_ACCENT") if primary else token("ICON")
+    active = "" if primary else token("ACCENT_FG")
+    disabled = token("PRIMARY_DISABLED_TEXT") if primary else token("ICON_DISABLED")
+    btn.setProperty("ee_icon", icon_name)
+    btn.setProperty("ee_icon_primary", bool(primary))
     if btn.text():
-        btn.setIcon(icon_with_gap(icon_name, color, active))
+        btn.setIcon(icon_with_gap(icon_name, color, active, disabled))
         btn.setIconSize(QSize(22, 16))
     else:
-        btn.setIcon(icon(icon_name, color, active_color=active))
+        btn.setIcon(icon(icon_name, color, disabled_color=disabled, active_color=active))
         btn.setIconSize(QSize(16, 16))
+
+
+def refresh_icons(root: QWidget) -> None:
+    """Recolore les icônes des boutons après un changement de thème."""
+    for btn in root.findChildren(QAbstractButton):
+        name = btn.property("ee_icon")
+        if name:
+            set_button_icon(btn, str(name), primary=bool(btn.property("ee_icon_primary")))
 
 
 def tool_separator() -> QFrame:

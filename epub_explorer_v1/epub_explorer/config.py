@@ -6,7 +6,7 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import List
+from typing import Dict, List
 
 # Limites de sécurité contre les archives ZIP malveillantes ou surdimensionnées
 MAX_EPUB_FILE_SIZE_BYTES = 250 * 1024 * 1024          # 250 Mio par fichier EPUB
@@ -98,6 +98,15 @@ class AppConfig:
     semantic_local_only: bool = True
     semantic_batch_size: int = 16
     semantic_max_chars: int = 2400
+    # Lecture à voix haute : voix (identifiant TTSVoice.id) et vitesse retenues par langue
+    tts_voice_by_lang: Dict[str, str] = field(default_factory=dict)
+    tts_speed_by_lang: Dict[str, float] = field(default_factory=dict)
+    # Choisir la langue de lecture d'après dc:language du livre ouvert
+    tts_auto_language: bool = True
+    # Apparence de l'interface : system | light | dark
+    ui_theme: str = "system"
+    # Disposition de l'espace de travail (largeurs et zones repliées), restaurée au démarrage
+    workspace_state: Dict[str, object] = field(default_factory=dict)
 
     def ensure_directories(self) -> None:
         Path(self.db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +129,15 @@ class ConfigManager:
                 return AppConfig()
             valid_fields = set(AppConfig.__dataclass_fields__.keys())
             filtered = {k: v for k, v in raw.items() if k in valid_fields}
-            return AppConfig(**filtered)
+            cfg = AppConfig(**filtered)
+            # Champs dictionnaire : ignorer une valeur corrompue plutôt que de planter
+            defaults = AppConfig()
+            for name in ("tts_voice_by_lang", "tts_speed_by_lang", "workspace_state"):
+                if not isinstance(getattr(cfg, name), dict):
+                    setattr(cfg, name, getattr(defaults, name))
+            if cfg.ui_theme not in {"system", "light", "dark"}:
+                cfg.ui_theme = "system"
+            return cfg
         except Exception:
             return AppConfig()
 

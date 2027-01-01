@@ -1,0 +1,80 @@
+.TH EPUB-EXPLORER 1 "" "EPUB Explorer @VERSION@" "Commandes utilisateur"
+.SH NOM
+epub-explorer, epub-explorer-setup, epub-explorer-cli, epub-explorer-backup \- recherche plein texte et lecture de livres EPUB, hors ligne
+.SH SYNOPSIS
+.B epub-explorer
+.br
+.B epub-explorer-setup
+.br
+.B epub-explorer-cli
+.I commande
+.RI [ options ]
+.br
+.B epub-explorer-backup
+.RI [ dossier ]
+.SH DESCRIPTION
+.B EPUB Explorer
+scanne les disques montés, indexe les livres EPUB 2 et 3 dans une base SQLite FTS5
+(recherche insensible aux accents et à la casse) et les ouvre dans un lecteur
+sécurisé, sans JavaScript ni accès réseau. La lecture à voix haute utilise Piper
+ou eSpeak NG, entièrement en local.
+.PP
+.B epub-explorer
+lance l'application de bureau (PySide6).
+.PP
+.B epub-explorer-setup
+crée, pour l'utilisateur courant, l'environnement Python isolé
+.I ~/.local/share/epub-explorer/venv
+et y installe les dépendances. À lancer une fois après l'installation du paquet.
+.PP
+.B epub-explorer-cli
+donne accès à l'index en JSON (recherche, livres, chapitres) pour les scripts.
+Lancez
+.B epub-explorer-cli \-\-help
+pour la liste des commandes.
+.PP
+.B epub-explorer-backup
+sauvegarde la base SQLite (copie cohérente, même pendant l'utilisation).
+.SH RACCOURCIS CLAVIER
+.TP
+.B Ctrl+K
+recherche plein texte dans la bibliothèque
+.TP
+.B Ctrl+F
+recherche dans le livre ouvert
+.TP
+.BR "\(<- / \(->" ", " "Alt+\(<- / Alt+\(->"
+chapitre précédent ou suivant
+.TP
+.B Espace
+lecture à voix haute : lire ou mettre en pause
+.TP
+.B Échap
+arrêter la lecture à voix haute, quitter le plein écran
+.TP
+.B F11
+plein écran du lecteur
+.TP
+.B Ctrl++ / Ctrl+\-
+agrandir ou réduire le texte
+.TP
+.B Ctrl+1 / Ctrl+2 / Ctrl+3
+afficher la Bibliothèque, les Résultats ou le Lecteur
+.TP
+.B F1
+liste des raccourcis
+.SH FICHIERS
+.TP
+.I ~/.local/share/epub-explorer/library.db
+base SQLite (index, favoris, positions de lecture)
+.TP
+.I ~/.config/epub-explorer/settings.json
+paramètres (thème, voix, exclusions, disposition des zones)
+.TP
+.I ~/.local/share/epub-explorer/voices/
+voix Piper téléchargées depuis les Paramètres
+.SH VOIR AUSSI
+.BR piper (1),
+.BR espeak-ng (1)
+.PP
+Documentation complète : /usr/share/doc/epub-explorer/README.md

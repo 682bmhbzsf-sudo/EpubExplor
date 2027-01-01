@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+from typing import Optional
 import sys
 
 from PySide6.QtWidgets import QApplication
 
 from . import __app_name__, __version__
-from .config import ConfigManager
+from .config import AppConfig, ConfigManager
 from .database import DatabaseManager
 from .logging_utils import configure_logging
 from .ui.main_window import MainWindow
@@ -21,12 +22,12 @@ from .ui.theme import apply_theme
 DESKTOP_ID = "epub-explorer"
 
 
-def configure_application(app: QApplication) -> None:
+def configure_application(app: QApplication, config: Optional[AppConfig] = None) -> None:
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)
     app.setDesktopFileName(DESKTOP_ID)  # app_id Wayland
     app.setWindowIcon(app_icon())
-    apply_theme(app)
+    apply_theme(app, config.ui_theme if config is not None else "light")
 
 
 def main() -> int:
@@ -41,7 +42,7 @@ def main() -> int:
     configure_logging(config.log_dir)
 
     app = QApplication(sys.argv)
-    configure_application(app)
+    configure_application(app, config)
 
     db = DatabaseManager(config.db_path)
     window = MainWindow(db=db, config=config, config_manager=config_manager)

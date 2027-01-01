@@ -2,25 +2,30 @@
 
 @theme {
   --font-display: "Fraunces", Georgia, serif;
-  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", "Public Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-accent: #1F4E5F;
-  --color-accent-hover: #173C4A;
-  --color-canvas: #F5F6F8;
+  --color-accent: #1F5C70;
+  --color-accent-hover: #184A5B;
+  --color-canvas: #F3F4F6;
   --color-surface: #FFFFFF;
+  /* Mêmes jetons que l'application de bureau (epub_explorer/ui/theme.py, thème clair) */
+  --color-accent-soft: #E8F1F4;
+  --color-border: #E4E7EC;
+  --color-muted: #667085;
+  --color-highlight: #FDF0A6;
 }
 
 @layer base {
   html, body {
     background-color: var(--color-canvas);
-    color: #181C22;
+    color: #101828;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
 
   mark {
     background-color: #FDE68A;
-    color: #181C22;
+    color: #101828;
     padding: 0 2px;
     border-radius: 2px;
   }

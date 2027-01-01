@@ -65,7 +65,8 @@ class LibraryView(QWidget):
         filters.addWidget(self.author_input)
 
         # Bouton visible uniquement en zone étroite : affiche / masque les filtres secondaires
-        self.filters_toggle_btn = QPushButton("Filtres ▾")
+        self.filters_toggle_btn = QPushButton("Filtres")
+        set_button_icon(self.filters_toggle_btn, "filter")
         self.filters_toggle_btn.setCheckable(True)
         self.filters_toggle_btn.setToolTip("Afficher les filtres langue, étagère, tri, volume, dossier et doublons")
         self.filters_toggle_btn.toggled.connect(self._apply_filters_visibility)
@@ -79,6 +80,18 @@ class LibraryView(QWidget):
         self.lang_combo.addItem("Toutes les langues", "")
         self.lang_combo.currentIndexChanged.connect(self.refresh)
         loc_filters.addWidget(self.lang_combo)
+
+        self.publisher_combo = QComboBox()
+        self.publisher_combo.addItem("Tous les éditeurs", "")
+        self.publisher_combo.setToolTip("Éditeur (métadonnée dc:publisher)")
+        self.publisher_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
+        loc_filters.addWidget(self.publisher_combo)
+
+        self.period_combo = QComboBox()
+        self.period_combo.addItem("Toutes les années", (0, 0))
+        self.period_combo.setToolTip("Année de publication (métadonnée dc:date)")
+        self.period_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
+        loc_filters.addWidget(self.period_combo)
 
         self.shelf_combo = QComboBox()
         self.shelf_combo.addItem("Tous", "all")
@@ -95,6 +108,7 @@ class LibraryView(QWidget):
         self.sort_combo.addItem("Tri : Titre", "title")
         self.sort_combo.addItem("Tri : Auteur", "authors")
         self.sort_combo.addItem("Tri : Mots", "word_count")
+        self.sort_combo.addItem("Tri : Date de publication", "publication_date")
         self.sort_combo.addItem("Tri : Indexé récemment", "last_indexed")
         self.sort_combo.currentIndexChanged.connect(self._reset_page_and_refresh)
         loc_filters.addWidget(self.sort_combo)
@@ -114,7 +128,7 @@ class LibraryView(QWidget):
         loc_filters.addWidget(self.duplicates_checkbox)
         self._advanced_filters = flow_widget(loc_filters)
         layout.addWidget(self._advanced_filters)
-        for combo in (self.volume_combo, self.folder_combo):
+        for combo in (self.volume_combo, self.folder_combo, self.publisher_combo):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(18)
 
@@ -152,6 +166,11 @@ class LibraryView(QWidget):
         self._action_labels.append((remove_btn, "Retirer de la base", "Retirer"))
         remove_btn.clicked.connect(self._remove_selected)
         actions.addWidget(remove_btn)
+        self.missing_btn = QPushButton("Fichiers introuvables")
+        set_button_icon(self.missing_btn, "link")
+        self.missing_btn.setToolTip("Livres déplacés ou supprimés : les relocaliser ou les retirer")
+        self.missing_btn.clicked.connect(self._open_missing_dialog)
+        actions.addWidget(self.missing_btn)
         layout.addWidget(flow_widget(actions))
 
         self.prev_btn = tool_button("chevron-left", "Page précédente")
@@ -187,7 +206,7 @@ class LibraryView(QWidget):
     def _apply_filters_visibility(self, *_args: object) -> None:
         # En zone large, les filtres secondaires sont toujours affichés (comportement d'origine)
         self._advanced_filters.setVisible(not self._compact or self.filters_toggle_btn.isChecked())
-        self.filters_toggle_btn.setText("Filtres ▴" if self.filters_toggle_btn.isChecked() else "Filtres ▾")
+        set_button_icon(self.filters_toggle_btn, "chevron-up" if self.filters_toggle_btn.isChecked() else "filter")
 
     def _reset_page_and_refresh(self) -> None:
         self._page = 1
@@ -199,6 +218,7 @@ class LibraryView(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        self._update_missing_button()
         current_lang = str(self.lang_combo.currentData() or "")
         self.lang_combo.blockSignals(True)
         self.lang_combo.clear()
@@ -209,6 +229,7 @@ class LibraryView(QWidget):
         if idx >= 0:
             self.lang_combo.setCurrentIndex(idx)
         self.lang_combo.blockSignals(False)
+        self._refill_publisher_and_period()
 
         counts = self.db.get_library_shelf_counts()
         shelf_labels = {
@@ -250,13 +271,17 @@ class LibraryView(QWidget):
         self.folder_combo.blockSignals(False)
 
         sort_by = str(self.sort_combo.currentData() or "title")
-        sort_dir = "desc" if sort_by in {"word_count", "last_indexed"} else "asc"
+        sort_dir = "desc" if sort_by in {"word_count", "last_indexed", "publication_date"} else "asc"
+        year_from, year_to = self.period_combo.currentData() or (0, 0)
         paged = self.db.list_books_paginated(
             title_filter=self.title_input.text(),
             author_filter=self.author_input.text(),
             language_filter=str(self.lang_combo.currentData() or ""),
             folder_filter=str(self.folder_combo.currentData() or ""),
             volume_filter=str(self.volume_combo.currentData() or ""),
+            publisher_filter=str(self.publisher_combo.currentData() or ""),
+            year_from=int(year_from),
+            year_to=int(year_to),
             shelf=str(self.shelf_combo.currentData() or "all"),
             duplicates_only=self.duplicates_checkbox.isChecked(),
             sort_by=sort_by,
@@ -319,6 +344,50 @@ class LibraryView(QWidget):
         QMessageBox.information(self, "Réindexation", f"Résultat : {outcome}")
         self.refresh()
         self.library_changed.emit()
+
+    def _refill_publisher_and_period(self) -> None:
+        """Éditeurs et périodes présents dans la base (décennies, puis années de la décennie choisie)."""
+        current_pub = str(self.publisher_combo.currentData() or "")
+        self.publisher_combo.blockSignals(True)
+        self.publisher_combo.clear()
+        self.publisher_combo.addItem("Tous les éditeurs", "")
+        for pub in self.db.list_publishers():
+            self.publisher_combo.addItem(pub, pub)
+        idx = self.publisher_combo.findData(current_pub)
+        self.publisher_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.publisher_combo.setVisible(self.publisher_combo.count() > 1)
+        self.publisher_combo.blockSignals(False)
+
+        current_period = tuple(self.period_combo.currentData() or (0, 0))
+        years = self.db.list_publication_years()
+        self.period_combo.blockSignals(True)
+        self.period_combo.clear()
+        self.period_combo.addItem("Toutes les années", (0, 0))
+        decades = sorted({y // 10 * 10 for y in years}, reverse=True)
+        for decade in decades:
+            self.period_combo.addItem(f"Années {decade} ({decade}–{decade + 9})", (decade, decade + 9))
+            for year in [y for y in years if y // 10 * 10 == decade]:
+                self.period_combo.addItem(f"    {year}", (year, year))
+        idx = next(
+            (i for i in range(self.period_combo.count()) if tuple(self.period_combo.itemData(i)) == current_period), 0
+        )
+        self.period_combo.setCurrentIndex(idx)
+        self.period_combo.setVisible(bool(years))
+        self.period_combo.blockSignals(False)
+
+    def _open_missing_dialog(self) -> None:
+        from .missing_files_dialog import MissingFilesDialog
+
+        dialog = MissingFilesDialog(self.db, self)
+        dialog.exec()
+        if dialog.changed:
+            self.refresh()
+            self.library_changed.emit()
+
+    def _update_missing_button(self) -> None:
+        count = len(self.db.list_missing_books())
+        self.missing_btn.setVisible(count > 0)
+        self.missing_btn.setText(f"Fichiers introuvables ({count})")
 
     def _remove_selected(self) -> None:
         book_id = self._selected_book_id()

@@ -6,12 +6,12 @@
 
 **Recherche plein texte locale, indexation SQLite FTS5, lecture sécurisée et lecture à voix haute de bibliothèques EPUB pour Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.4-1F5C70?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.5-1F5C70?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?style=flat-square&logo=qt&logoColor=white)](#-aperçu)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#-architecture)
-[![Tests](https://img.shields.io/badge/tests-64%20OK-2E7D32?style=flat-square)](#-tests-automatisés)
+[![Tests](https://img.shields.io/badge/tests-95%20OK-2E7D32?style=flat-square)](#-tests-automatisés)
 [![Voix](https://img.shields.io/badge/voix-Piper%20neuronal-7C3AED?style=flat-square)](#-voix-de-lecture-à-voix-haute-100--hors-ligne)
 [![Local](https://img.shields.io/badge/100%25-Local%20%26%20Hors%20ligne-334155?style=flat-square)](#-sécurité-et-confidentialité)
 
@@ -33,7 +33,11 @@
 <div align="center">
   <img src="docs/assets/screenshot-qt-workspace.png" alt="Espace de travail d'EPUB Explorer : bibliothèque, recherche plein texte et lecteur avec lecture audio et suivi des phrases" width="100%" />
   <br/>
-  <sub>Espace de travail à trois zones (Bibliothèque · Résultats · Lecteur) avec lecture à voix haute et suivi des phrases — interface PySide6 1.0.3.</sub>
+  <sub>Espace de travail à trois zones (Bibliothèque · Résultats · Lecteur) avec lecture à voix haute et suivi des phrases — interface PySide6 1.0.5, thème clair.</sub>
+  <br/><br/>
+  <img src="docs/assets/screenshot-qt-workspace-dark.png" alt="Le même espace de travail avec le thème sombre" width="100%" />
+  <br/>
+  <sub>Thème sombre (Paramètres › Apparence : Clair, Sombre ou Système).</sub>
 </div>
 
 > [!NOTE]
@@ -48,19 +52,19 @@
 > [!IMPORTANT]
 > Le paquet `.deb` ne modifie **jamais** les paquets Python système de Debian. Chaque utilisateur crée son environnement virtuel isolé avec `epub-explorer-setup`.
 
-1. **Récupérer le paquet** `epub-explorer_1.0.4_all.deb` et son `SHA256SUMS` dans [`releases/v1.0.4/`](releases/v1.0.4/), ou le reconstruire :
+1. **Récupérer le paquet** `epub-explorer_1.0.5_all.deb` et son `SHA256SUMS` dans [`releases/v1.0.5/`](releases/v1.0.5/), ou le reconstruire :
    ```bash
-   ./epub_explorer_v1/build_deb.sh releases/v1.0.4
+   ./epub_explorer_v1/build_deb.sh releases/v1.0.5
    ```
 2. **Vérifier l'empreinte SHA-256** :
    ```bash
-   cd releases/v1.0.4 && sha256sum -c SHA256SUMS
-   # Attendu : epub-explorer_1.0.4_all.deb: Réussi (ou OK)
+   cd releases/v1.0.5 && sha256sum -c SHA256SUMS
+   # Attendu : epub-explorer_1.0.5_all.deb: Réussi (ou OK)
    ```
 3. **Installer le paquet** et ses dépendances système (Python 3, venv, bibliothèques Qt WebEngine) :
    ```bash
    sudo apt update
-   sudo apt install ./epub-explorer_1.0.4_all.deb
+   sudo apt install ./epub-explorer_1.0.5_all.deb
    ```
 4. **Créer l'environnement virtuel Python utilisateur** (sans `sudo`, une seule fois) :
    ```bash
@@ -150,7 +154,10 @@ Chaque voix se compose de **deux fichiers** à placer côte à côte : le modèl
 
 Les voix viennent du dépôt public [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) sur Hugging Face. Vous pouvez les **écouter avant de choisir** sur la [page d'échantillons Piper](https://rhasspy.github.io/piper-samples/).
 
-Créez d'abord le dossier des voix et définissez une petite fonction de téléchargement (à coller une fois dans le terminal) :
+> [!TIP]
+> **Le plus simple (1.0.5)** : *Paramètres › Voix de lecture*, choisissez une voix recommandée puis cliquez sur **Télécharger**. Rien n'est téléchargé sans ce clic ; les deux fichiers viennent du dépôt `rhasspy/piper-voices` (HTTPS, Hugging Face uniquement).
+
+En ligne de commande, créez d'abord le dossier des voix et définissez une petite fonction de téléchargement (à coller une fois dans le terminal) :
 
 ```bash
 mkdir -p ~/.local/share/epub-explorer/voices
@@ -239,17 +246,17 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 ### 3️⃣ Utiliser les voix dans le lecteur
 
 1. Ouvrez un livre dans le **Lecteur**.
-2. Choisissez la **langue** du livre dans la barre audio (Français, Anglais, Espagnol, Allemand, Italien ou Toutes langues).
+2. La **langue** de lecture suit celle du livre (option dans les Paramètres) ; vous pouvez la changer dans la barre audio. La voix et la vitesse choisies sont mémorisées pour chaque langue.
 3. Cliquez sur **↻** pour actualiser la liste des voix (ou relancez l'application) : les voix Piper apparaissent sous la forme `Lessac (high) — Piper neuronal [en-US]`.
 4. Cliquez sur **▶ Lire**. Le bouton **Suivi** affiche le panneau des phrases : un clic sur une phrase reprend la lecture à cet endroit.
 
 ### 🧩 Bon à savoir
 
 - **Dossiers lus** : `~/.local/share/epub-explorer/voices` et, pour compatibilité, `~/.local/share/LibreLector/voices`.
-- **Voix multi-locuteurs non prises en charge** : les modèles qui contiennent plusieurs voix (`en_US-libritts-high`, `fr_FR-upmc-medium`, `es_ES-sharvard-medium`…) demandent un numéro de locuteur que l'application ne transmet pas encore. Préférez les voix listées ci-dessus.
+- **Voix multi-locuteurs** (1.0.5) : chaque locuteur d'un modèle (`fr_FR-upmc-medium`, `es_ES-sharvard-medium`…) apparaît comme une voix à part, par exemple `Upmc · Jessica` (12 locuteurs au plus par modèle).
 - **Fréquence audio** : chaque modèle est lu à sa propre fréquence (16 000, 22 050 ou 44 100 Hz), lue dans son `.onnx.json`. Sans ce fichier, la voix est lue à 22 050 Hz et peut sembler accélérée ou ralentie.
 - **Licences** : chaque voix a sa propre licence (voir le fichier `MODEL_CARD` de la voix sur Hugging Face). Vérifiez-la avant toute diffusion d'enregistrements.
-- **Supprimer une voix** : effacez ses deux fichiers `.onnx` et `.onnx.json`, puis cliquez sur **↻**.
+- **Supprimer une voix** : *Paramètres › Voix de lecture › Supprimer la voix…* (les deux fichiers partent à la corbeille), ou effacez-les à la main puis cliquez sur **↻**.
 - **Espace disque** : de 25 à 130 Mo par voix.
 
 ### 🛠️ Dépannage audio
@@ -270,6 +277,9 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 
 - **Espace de travail à trois zones simultanées** — Bibliothèque | Résultats | Lecteur — avec séparateurs redimensionnables, repli/réouverture de chaque zone, maximisation du lecteur et réinitialisation de la disposition.
 - **Design 1.0.3** : style Fusion, palette et feuille de style centralisées, icônes vectorielles au trait, contrôles de hauteur uniforme, barre du lecteur organisée en groupes qui passent à la ligne en zone étroite.
+- **Thème Clair / Sombre / Système** (1.0.5), appliqué sans redémarrer ; en mode Système, il suit le réglage du bureau.
+- **Raccourcis clavier** : `Ctrl+K` recherche, `Ctrl+F` recherche dans le livre, `←` / `→` chapitres, `Espace` lire / pause, `Échap`, `F11` plein écran, `Ctrl+` / `Ctrl−` taille du texte, `Ctrl+1/2/3` zones, `F1` liste complète.
+- **Fenêtre dès 888 px de large** (barre latérale réduite aux icônes sous 1180 px) ; largeurs et zones repliées **mémorisées** entre deux sessions.
 - **Logo de l'application** affiché dans le dock et le sélecteur de fenêtres (identifiant de bureau `epub-explorer`, Wayland et X11).
 - 7 rubriques : *Recherche*, *Bibliothèque*, *Disques et indexation*, *Lecteur*, *Favoris*, *Historique*, *Paramètres*.
 
@@ -287,19 +297,22 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 - Lecteur **Qt WebEngine sandboxé** (JavaScript désactivé, réseau bloqué, schéma local `epub://`), repli `QTextBrowser`.
 - Modes **Auto / Original / Texte adapté** (atlas et pages fixes détectés), zoom et ajustement à la largeur, thèmes *Papier* / *Sépia* / *Sombre*, taille du texte, plein écran, recherche dans le livre.
 - **Surlignage insensible aux accents** (`liberte` ↔ `liberté`), cohérent avec FTS5.
+- **Polices obscurcies** (IDPF, Adobe) affichées correctement ; les fichiers protégés par DRM restent refusés.
 - **Progression réelle** sauvegardée et reprise (chapitre, défilement, phrase lue).
 
 ### 🔊 Lecture à voix haute
 
 - Voix **Piper neuronales** prioritaires, puis Speech Dispatcher et eSpeak NG ; modèles `high` préférés.
-- **Phrases entières**, y compris sur les EPUB convertis depuis un PDF (lignes recollées, exposants `XIVe` / `40es` rattachés), abréviations françaises respectées (`M.`, `Dr.`, `cf.`, `J.-C.`).
-- **Surlignage synchronisé** dans la page et panneau **Suivi** cliquable, vitesse de 0,75× à 2×, passage automatique au chapitre suivant.
+- **Phrases entières**, y compris sur les EPUB convertis depuis un PDF : ordre de lecture reconstitué d'après la mise en page (colonnes, légendes et notes écartées), lignes recollées, exposants `XIVe` / `40es` rattachés, abréviations françaises respectées (`M.`, `Dr.`, `cf.`, `J.-C.`).
+- **Surlignage de la phrase entière** dans la page (même à cheval sur plusieurs blocs, sans activer le JavaScript du livre) et panneau **Suivi** cliquable, vitesse de 0,75× à 2×, passage automatique au chapitre suivant.
 - Fréquence audio propre à chaque voix (16 / 22,05 / 44,1 kHz).
 
 ### ⭐ Bibliothèque, favoris et maintenance
 
 - Étagères (*Tous*, *Récents*, *En cours*, *Terminés*, *Favoris*, *Non lus*, *Ajoutés récemment*), marquage terminé / en cours, badge `Doublon ×N`.
-- Favoris avec saut direct au passage, historique de lecture.
+- Favoris avec saut direct au passage, **export Markdown / CSV / JSON**, historique de lecture.
+- Filtres **éditeur** et **année de publication**, tri par date de publication.
+- **Fichiers introuvables** : un livre déplacé ou renommé se relocalise (même empreinte SHA-256) ou se retire de la base.
 - `PRAGMA integrity_check`, reconstruction FTS5, sauvegarde atomique vérifiée (automatique avant toute migration) et restauration vérifiée.
 
 ---
@@ -345,13 +358,16 @@ QT_QPA_PLATFORM=offscreen ~/.local/share/epub-explorer/venv/bin/python -m pytest
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-**64 tests réussis, 4 ignorés** (version 1.0.4) :
+**95 tests réussis, 5 ignorés** (version 1.0.5) :
 
 | Fichier | Contenu |
 | :--- | :--- |
 | `test_epub_explorer.py` | 28 suites : détection, métadonnées, sécurité ZIP/DRM, incrémental, FTS5, lecteur, TTS, scans partiels, sauvegardes, sémantique, étagères, `scan_queue`… |
 | `test_highlight_accents.py` | 14 tests de surlignage insensible aux accents |
-| `test_workspace_ui.py` | 14 tests d'interface hors écran (trois zones, redimensionnement, plein écran) |
+| `test_workspace_ui.py` | 17 tests d'interface hors écran (trois zones, redimensionnement, plein écran, thème, disposition mémorisée, raccourcis) |
+| `test_voices.py` | 10 tests : voix multi-locuteurs, catalogue, téléchargement sûr, langue et voix mémorisées |
+| `test_pdf_layout.py` | 7 tests d'ordre de lecture des pages pdf2htmlEX et de surlignage isolé |
+| `test_robustness.py` | 9 tests : polices obscurcies, export des favoris, requête NFD, filtres, relocalisation |
 | `test_tts_line_fragments.py` | 5 tests de découpage en phrases des EPUB issus d'un PDF |
 | `test_app_identity.py` | 2 tests d'identité de bureau (logo, `StartupWMClass`) |
 
@@ -385,7 +401,7 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer ~/.cache/epub-explor
 ├── CHANGELOG.md                  # Journal des versions
 ├── README.md                     # Ce document
 ├── RAPPORT_CORRECTIONS_P2.md     # Rapport détaillé des corrections P2 (1.0.1)
-├── docs/assets/                  # Logo, captures (Qt 1.0.3, SVG historique)
+├── docs/assets/                  # Logo, captures (Qt 1.0.5 clair et sombre, SVG historique)
 ├── epub_explorer_v1/             # Application Python / PySide6 / Debian 13
 │   ├── epub_explorer/            # Modules métier, CLI, moteur TTS, workers
 │   │   └── ui/                   # Vues PySide6, thème, icônes, composants partagés
@@ -409,6 +425,6 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer ~/.cache/epub-explor
 
 - 🧭 [CONTEXT.md](CONTEXT.md) — bilan complet de ce qui a été réalisé et feuille de route détaillée.
 - 📝 [CHANGELOG.md](CHANGELOG.md) — historique des modifications.
-- 🚀 [RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — notes de la release 1.0.4.
+- 🚀 [RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — notes de la release 1.0.5.
 - 🧠 [SEMANTIC_SEARCH.md](epub_explorer_v1/docs/SEMANTIC_SEARCH.md) — recherche sémantique locale optionnelle.
 - 🩹 [RAPPORT_CORRECTIONS_P2.md](RAPPORT_CORRECTIONS_P2.md) — corrections P2 (surlignage, trois zones).
