@@ -117,6 +117,7 @@ Name=EPUB Explorer
 Comment=Recherche plein texte, indexation SQLite FTS5 et lecture sécurisée de livres EPUB
 Exec=/usr/bin/epub-explorer
 Icon=epub-explorer
+StartupWMClass=epub-explorer
 Terminal=false
 Categories=Office;Viewer;Utility;
 Keywords=epub;ebook;lecture;recherche;sqlite;fts5;

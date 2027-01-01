@@ -26,6 +26,7 @@ from ..search_engine import SearchEngine, compile_fts_query
 from ..semantic_search import HybridSearchEngine, create_default_semantic_backend
 from ..text_processor import find_chapter_occurrences
 from .flow_layout import FlowLayout, flow_widget
+from .widgets import set_button_icon, tool_button, tool_group
 
 
 class SearchView(QWidget):
@@ -61,7 +62,7 @@ class SearchView(QWidget):
         layout.setSpacing(12)
 
         header = QLabel("Recherche plein texte")
-        header.setStyleSheet("font-size: 20px; font-weight: 700;")
+        header.setProperty("role", "h1")
         layout.addWidget(header)
 
         bar = QHBoxLayout()
@@ -82,6 +83,7 @@ class SearchView(QWidget):
         self.engine_combo.addItem("Sémantique local", "semantic")
 
         self.search_btn = QPushButton("Rechercher")
+        set_button_icon(self.search_btn, "search", primary=True)
         self.search_btn.setObjectName("PrimaryButton")
         self.search_btn.clicked.connect(lambda: self.run_search(page=1))
         bar.addWidget(self.search_btn)
@@ -125,7 +127,7 @@ class SearchView(QWidget):
         self.book_combo.setMinimumContentsLength(18)
 
         self.summary_label = QLabel("Saisissez une requête pour rechercher dans tous vos chapitres indexés.")
-        self.summary_label.setStyleSheet("color: #5E6570;")
+        self.summary_label.setProperty("role", "muted")
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
 
@@ -139,16 +141,15 @@ class SearchView(QWidget):
         self.scroll.setWidget(self.results_container)
         layout.addWidget(self.scroll, 1)
 
-        pager = FlowLayout()
-        self.prev_page_btn = QPushButton("Page précédente")
+        self.prev_page_btn = tool_button("chevron-left", "Page précédente")
         self.prev_page_btn.clicked.connect(lambda: self.run_search(page=max(1, self._current_page - 1)))
         self.page_info_label = QLabel("Page 1")
-        self.next_page_btn = QPushButton("Page suivante")
+        self.next_page_btn = tool_button("chevron-right", "Page suivante")
         self.next_page_btn.clicked.connect(lambda: self.run_search(page=self._current_page + 1))
-        pager.addWidget(self.prev_page_btn)
-        pager.addWidget(self.page_info_label)
-        pager.addWidget(self.next_page_btn)
-        layout.addWidget(flow_widget(pager))
+        pager = QHBoxLayout()
+        pager.addStretch(1)
+        pager.addWidget(tool_group(self.prev_page_btn, self.page_info_label, self.next_page_btn))
+        layout.addLayout(pager)
 
     def refresh_books_filter(self) -> None:
         current = self.book_combo.currentData()
@@ -207,7 +208,7 @@ class SearchView(QWidget):
 
         if response.warnings:
             warn = QLabel(" | ".join(response.warnings))
-            warn.setStyleSheet("color: #B42318;")
+            warn.setProperty("role", "danger")
             self.results_layout.addWidget(warn)
 
         for hit in response.hits:
@@ -215,17 +216,16 @@ class SearchView(QWidget):
 
         if not response.hits:
             empty = QLabel("Aucun passage correspondant trouvé.")
-            empty.setStyleSheet("color: #5E6570; padding: 24px;")
+            empty.setProperty("role", "empty")
             self.results_layout.addWidget(empty)
 
         self.results_layout.addStretch(1)
 
     def _build_hit_card(self, hit: SearchHit, raw_query: str) -> QWidget:
         card = QWidget()
-        # Style limité à la carte : sans sélecteur, il s'appliquait aussi aux boutons (texte blanc sur blanc)
+        # Fond et bordure portés par le thème (#HitCard), jamais hérités par les boutons de la carte
         card.setObjectName("HitCard")
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        card.setStyleSheet("#HitCard { background: #FFFFFF; border: 1px solid #E2E5E9; border-radius: 8px; }")
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 12, 14, 12)
         box.setSpacing(6)
@@ -241,14 +241,14 @@ class SearchView(QWidget):
         meta = QLabel(
             f"{origin_text}  ·  Chapitre {hit.chapter_order} : {hit.chapter_title}  ·  {hit.occurrence_count} occurrence(s){chap_extra}  ·  {hit.file_path}"
         )
-        meta.setStyleSheet("color: #5E6570; font-size: 12px;")
+        meta.setProperty("role", "caption")
         meta.setWordWrap(True)
         box.addWidget(meta)
 
         snippet = QLabel(hit.snippet_html)
         snippet.setTextFormat(Qt.TextFormat.RichText)
         snippet.setWordWrap(True)
-        snippet.setStyleSheet("line-height: 1.5; padding: 4px 0;")
+        snippet.setContentsMargins(0, 4, 0, 4)
         box.addWidget(snippet)
 
         actions = FlowLayout()
@@ -264,18 +264,20 @@ class SearchView(QWidget):
         actions.addWidget(open_btn)
 
         copy_btn = QPushButton("Copier le passage")
+        set_button_icon(copy_btn, "list-text")
         copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(str(state["excerpt"])))
         actions.addWidget(copy_btn)
 
         fav_btn = QPushButton("Ajouter aux favoris")
+        set_button_icon(fav_btn, "star")
         fav_btn.clicked.connect(lambda: self._add_favorite(hit, str(state["excerpt"])))
         actions.addWidget(fav_btn)
 
         if hit.occurrence_count > 1:
-            occ_prev = QPushButton("← Occ.")
+            occ_prev = tool_button("chevron-left", "Occurrence précédente")
             occ_pos = QLabel(f"1 / {hit.occurrence_count}")
-            occ_pos.setStyleSheet("color: #1F4E5F; font-size: 12px; font-weight: 600; padding: 0 4px;")
-            occ_next = QPushButton("Occ. →")
+            occ_pos.setProperty("role", "accent")
+            occ_next = tool_button("chevron-right", "Occurrence suivante")
 
             def _step_occurrence(delta: int, _hit=hit, _q=raw_query, _mode=str(self.mode_combo.currentData()), _snippet=snippet, _lbl=occ_pos, _st=state) -> None:
                 if _st["items"] is None:
@@ -295,9 +297,7 @@ class SearchView(QWidget):
 
             occ_prev.clicked.connect(lambda: _step_occurrence(-1))
             occ_next.clicked.connect(lambda: _step_occurrence(1))
-            actions.addWidget(occ_prev)
-            actions.addWidget(occ_pos)
-            actions.addWidget(occ_next)
+            actions.addWidget(tool_group(occ_prev, occ_pos, occ_next))
 
         box.addWidget(flow_widget(actions))
         return card

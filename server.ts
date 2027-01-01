@@ -682,9 +682,9 @@ async function startServer() {
     }
   });
 
-  // Release 1.0.1 (.deb Debian 13 + SHA256SUMS)
-  const RELEASE_DIR = path.resolve(__dirname, 'releases', 'v1.0.1');
-  const DEB_FILENAME = 'epub-explorer_1.0.1_all.deb';
+  // Release 1.0.4 (.deb Debian 13 + SHA256SUMS)
+  const RELEASE_DIR = path.resolve(__dirname, 'releases', 'v1.0.4');
+  const DEB_FILENAME = 'epub-explorer_1.0.4_all.deb';
   const DEB_PATH = path.join(RELEASE_DIR, DEB_FILENAME);
   const SHA_PATH = path.join(RELEASE_DIR, 'SHA256SUMS');
 
@@ -695,7 +695,7 @@ async function startServer() {
       const shaContent = fs.existsSync(SHA_PATH) ? fs.readFileSync(SHA_PATH, 'utf-8').trim() : '';
       const sha256 = shaContent ? shaContent.split(/\s+/)[0] : '';
       res.json({
-        version: '1.0.1',
+        version: '1.0.4',
         filename: DEB_FILENAME,
         available: debExists,
         sizeBytes: debSize,

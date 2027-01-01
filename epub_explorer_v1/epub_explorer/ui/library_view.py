@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from ..database import DatabaseManager
 from ..indexer import LibraryIndexer
 from .flow_layout import FlowLayout, flow_widget
+from .widgets import set_button_icon, tool_button, tool_group
 
 # Colonnes secondaires masquées automatiquement quand la zone Bibliothèque est étroite
 _SECONDARY_COLUMNS = (2, 3, 4, 5)
@@ -49,7 +50,7 @@ class LibraryView(QWidget):
         layout.setSpacing(12)
 
         header = QLabel("Bibliothèque")
-        header.setStyleSheet("font-size: 20px; font-weight: 700;")
+        header.setProperty("role", "h1")
         layout.addWidget(header)
 
         filters = FlowLayout()
@@ -128,6 +129,7 @@ class LibraryView(QWidget):
 
         actions = FlowLayout()
         open_btn = QPushButton("Ouvrir dans le lecteur")
+        set_button_icon(open_btn, "book-open", primary=True)
         self._action_labels = []  # (bouton, libellé complet, libellé compact)
         self._action_labels.append((open_btn, "Ouvrir dans le lecteur", "Ouvrir"))
         open_btn.setObjectName("PrimaryButton")
@@ -150,17 +152,17 @@ class LibraryView(QWidget):
         self._action_labels.append((remove_btn, "Retirer de la base", "Retirer"))
         remove_btn.clicked.connect(self._remove_selected)
         actions.addWidget(remove_btn)
-        actions.addStretch(1)
-
-        self.prev_btn = QPushButton("Précédent")
-        self.prev_btn.clicked.connect(lambda: self._change_page(-1))
-        actions.addWidget(self.prev_btn)
-        self.page_label = QLabel("Page 1 / 1")
-        actions.addWidget(self.page_label)
-        self.next_btn = QPushButton("Suivant")
-        self.next_btn.clicked.connect(lambda: self._change_page(1))
-        actions.addWidget(self.next_btn)
         layout.addWidget(flow_widget(actions))
+
+        self.prev_btn = tool_button("chevron-left", "Page précédente")
+        self.prev_btn.clicked.connect(lambda: self._change_page(-1))
+        self.page_label = QLabel("Page 1 / 1")
+        self.next_btn = tool_button("chevron-right", "Page suivante")
+        self.next_btn.clicked.connect(lambda: self._change_page(1))
+        pager = QHBoxLayout()
+        pager.addStretch(1)
+        pager.addWidget(tool_group(self.prev_btn, self.page_label, self.next_btn))
+        layout.addLayout(pager)
         self._compact = False
 
     def resizeEvent(self, event: object) -> None:  # type: ignore[override]
@@ -177,8 +179,6 @@ class LibraryView(QWidget):
             self.table.verticalHeader().setVisible(not compact)
             for btn, full, short in self._action_labels:
                 btn.setText(short if compact else full)
-            self.prev_btn.setText("◀" if compact else "Précédent")
-            self.next_btn.setText("▶" if compact else "Suivant")
             self.filters_toggle_btn.setVisible(compact)
             margin = 10 if compact else 20
             self.layout().setContentsMargins(margin, margin, margin, margin)

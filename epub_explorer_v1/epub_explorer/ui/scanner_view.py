@@ -53,7 +53,7 @@ class ScanErrorsDialog(QDialog):
             "Double-cliquez sur une ligne ou utilisez les boutons ci-dessous pour ouvrir le dossier contenant le fichier."
         )
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #464E59;")
+        intro.setProperty("role", "muted")
         layout.addWidget(intro)
 
         self.table = QTableWidget(len(self.errors), 4)
@@ -175,7 +175,7 @@ class ScannerView(QWidget):
         layout.setSpacing(12)
 
         header = QLabel("Disques et indexation")
-        header.setStyleSheet("font-size: 20px; font-weight: 700;")
+        header.setProperty("role", "h1")
         layout.addWidget(header)
 
         self.volumes_list = QListWidget()
@@ -218,7 +218,7 @@ class ScannerView(QWidget):
         self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
         self.status_label.setCursor(Qt.CursorShape.ArrowCursor)
         self.status_label.linkActivated.connect(self._on_status_link_clicked)
-        self.status_label.setStyleSheet("color: #5E6570;")
+        self.status_label.setProperty("role", "muted")
         status_row.addWidget(self.status_label, 1)
 
         self.errors_btn = QPushButton("Voir les erreurs")

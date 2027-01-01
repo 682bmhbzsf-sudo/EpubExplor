@@ -393,6 +393,14 @@ class TestEpubExplorer(unittest.TestCase):
         self.assertIsNotNone(best_en)
         self.assertEqual(best_en.id, "piper:en")
 
+        # À qualité égale, un modèle Piper « high » passe devant « medium », quel que soit l'ordre alphabétique
+        tiers = voices + [
+            TTSVoice(id="piper:lessac", label="Lessac (high)", engine="piper", lang="en-US", quality="enhanced", model_path="/tmp/en_US-lessac-high.onnx"),
+            TTSVoice(id="piper:alba", label="Alba (medium)", engine="piper", lang="en-GB", quality="enhanced", model_path="/tmp/en_GB-alba-medium.onnx"),
+        ]
+        self.assertEqual(pick_best_voice(tiers, preferred_lang="en").id, "piper:lessac")
+        self.assertEqual(pick_best_voice(tiers, preferred_lang="fr").id, "piper:fr")
+
         # Vérifier séparateur '--' et bornage de la vitesse
         spd_cmd = build_spd_command("-flag-text", language="fr", speed=9.0)
         self.assertIn("--", spd_cmd)
@@ -402,6 +410,30 @@ class TestEpubExplorer(unittest.TestCase):
         esp_cmd = build_espeak_command("espeak-ng", "-oops", voice_arg="fr", speed=0.1)
         self.assertIn("--", esp_cmd)
         self.assertEqual(esp_cmd[-1], "-oops")
+
+        # Fréquence lue dans le .onnx.json du modèle (16 kHz pour les voix low), 22 050 Hz sinon
+        from epub_explorer.tts_engine import find_audio_player, piper_sample_rate
+
+        low_model = self.tmp_dir / "de_DE-kerstin-low.onnx"
+        Path(str(low_model) + ".json").write_text('{"audio": {"sample_rate": 16000}}', encoding="utf-8")
+        self.assertEqual(piper_sample_rate(low_model), 16000)
+        self.assertEqual(piper_sample_rate(self.tmp_dir / "absent.onnx"), 22050)
+        player = find_audio_player(16000)
+        if player is not None:
+            self.assertTrue(any("16000" in arg for arg in player))
+
+        # Piper installé par pipx dans ~/.local/bin est trouvé même hors du PATH (lancement depuis le menu)
+        from unittest.mock import patch
+
+        from epub_explorer import tts_engine
+
+        fake_home = self.tmp_dir / "home"
+        (fake_home / ".local" / "bin").mkdir(parents=True)
+        fake_piper = fake_home / ".local" / "bin" / "piper"
+        fake_piper.write_text("#!/bin/sh\n", encoding="utf-8")
+        fake_piper.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": "/nonexistent"}), patch.object(tts_engine.Path, "home", return_value=fake_home):
+            self.assertEqual(tts_engine.find_piper_binary(), str(fake_piper))
 
         pip_cmd = build_piper_command("piper", "/tmp/fr_FR-siwis-medium.onnx", speed=2.0)
         self.assertIn("--length_scale", pip_cmd)

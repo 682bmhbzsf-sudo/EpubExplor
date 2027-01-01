@@ -1,3 +1,69 @@
+# EPUB Explorer 1.0.4 — Voix à la bonne vitesse
+
+**Date :** 2027-01-01  
+**Paquet Debian :** `epub-explorer_1.0.4_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour corrective de la 1.0.3 (aucune migration de base, données utilisateur conservées) :
+
+- chaque voix Piper est lue à sa propre fréquence (16 000, 22 050 ou 44 100 Hz) : plus de voix accélérée ou ralentie ;
+- Piper installé dans `~/.local/bin` (par `pipx`) est trouvé même quand l'application est lancée depuis le menu du bureau ;
+- documentation complète des voix (français, anglais, allemand, espagnol, italien) dans le README.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.4_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
+# EPUB Explorer 1.0.3 — Nouvelle interface
+
+**Date :** 2026-12-31  
+**Paquet Debian :** `epub-explorer_1.0.3_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour de la 1.0.2 (aucune migration de base, données utilisateur conservées) :
+
+- interface modernisée : icônes, contrôles harmonisés, barre du lecteur en groupes ;
+- le dock affiche le logo d'EPUB Explorer au lieu de celui de Python ;
+- les voix Piper de niveau « high » sont choisies par défaut.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.3_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
+# EPUB Explorer 1.0.2 — Lecture vocale fluide
+
+**Date :** 2026-12-31  
+**Paquet Debian :** `epub-explorer_1.0.2_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour corrective de la 1.0.1 (aucune migration de base, données utilisateur conservées) :
+
+- lecture vocale par phrases entières sur les EPUB convertis depuis un PDF, au lieu d'une pause à chaque fin de ligne ;
+- exposants détachés recollés (« XIVe siècle », « 40es rugissants ») ;
+- surlignage de la phrase lue retrouvé dans ces mises en page.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.2_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
 # EPUB Explorer 1.0.1 — Corrections P2
 
 **Date :** 2026-12-31  
