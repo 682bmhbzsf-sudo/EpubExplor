@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from typing import List, Tuple
 
 from .database import DatabaseManager
@@ -11,7 +12,8 @@ from .models import SearchHit, SearchQuery, SearchResponse
 from .text_processor import build_highlighted_snippet
 
 _TOKEN_RE = re.compile(r'"([^"]+)"|(\S+)', re.UNICODE)
-_SAFE_WORD_RE = re.compile(r"[\wÀ-ÖØ-öø-ÿ'-]+", re.UNICODE)
+# \u0300-\u036f : diacritiques combinants (texte NFD que la normalisation NFC n'a pas recomposé)
+_SAFE_WORD_RE = re.compile(r"[\wÀ-ÖØ-öø-ÿ\u0300-\u036f'-]+", re.UNICODE)
 
 
 def _quote_fts_term(term: str) -> str:
@@ -24,7 +26,9 @@ def compile_fts_query(raw_query: str, mode: str = "all") -> Tuple[str, List[str]
     Transforme une requête utilisateur libre en expression FTS5 sûre et valide.
     Retourne (expression_fts5, termes_a_surligner).
     """
-    cleaned = (raw_query or "").strip()
+    # NFC : « é » saisi en NFD (e + accent combinant, fréquent sous macOS ou par copier-coller)
+    # ne doit pas couper le mot en deux (« cafe » + « »)
+    cleaned = unicodedata.normalize("NFC", raw_query or "").strip()
     if not cleaned:
         return "", []
 

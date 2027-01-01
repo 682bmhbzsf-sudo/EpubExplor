@@ -140,8 +140,19 @@ class SettingsView(QWidget):
         db_box.addLayout(db_actions)
         layout.addWidget(db_group)
 
-        excl_group = QGroupBox("Dossiers exclus du scan (un chemin par ligne)")
+        excl_group = QGroupBox("Scan des dossiers")
         excl_box = QVBoxLayout(excl_group)
+        self.symlinks_check = QCheckBox("Suivre les liens symboliques (dossiers et fichiers)")
+        self.symlinks_check.setToolTip(
+            "Désactivé par défaut. Activé, un lien vers un dossier est parcouru comme un vrai dossier ; "
+            "les boucles sont détectées et chaque dossier n'est visité qu'une fois."
+        )
+        self.symlinks_check.setChecked(bool(self.config.follow_symlinks))
+        self.symlinks_check.toggled.connect(self._on_symlinks_toggled)
+        excl_box.addWidget(self.symlinks_check)
+        excl_label = QLabel("Dossiers exclus du scan (un chemin par ligne)")
+        excl_label.setProperty("role", "muted")
+        excl_box.addWidget(excl_label)
         self.excl_edit = QPlainTextEdit("\n".join(self.config.excluded_paths))
         self.excl_edit.setMaximumHeight(130)
         excl_box.addWidget(self.excl_edit)
@@ -423,6 +434,10 @@ class SettingsView(QWidget):
     def _rebuild_fts(self) -> None:
         count = self.db.rebuild_fts_index()
         QMessageBox.information(self, "Reconstruction FTS5", f"{count} chapitre(s) réindexé(s).")
+
+    def _on_symlinks_toggled(self, checked: bool) -> None:
+        self.config.follow_symlinks = bool(checked)
+        self.config_manager.save(self.config)
 
     def _save_exclusions(self) -> None:
         lines = [line.strip() for line in self.excl_edit.toPlainText().splitlines() if line.strip()]
