@@ -1,10 +1,11 @@
 # CONTEXT — EPUB Explorer
 
-> **Dernière mise à jour :** 2026-12-31 (fin de session)  
-> **Version courante :** `1.0.3` — paquet `releases/v1.0.3/epub-explorer_1.0.3_all.deb`, **installé et vérifié** sur le poste Debian 13 de développement  
-> **Dernière version publiée sur GitHub :** `v1.0.1` (tag + Release avec `.deb`) — 1.0.2 et 1.0.3 sont sur la branche `release/1.0.2`, **pas encore fusionnées dans `main` ni publiées**  
-> **Environnement :** Debian 13 (Trixie), GNOME Shell 48.7 sous **Wayland**, Python 3.13.5, PySide6 6.9.3, SQLite 3.46.1 (FTS5 `unicode61 remove_diacritics 2`), Node v22.24.0  
-> **Tests :** **64 réussis, 4 ignorés** (`pytest`, interface hors écran `QT_QPA_PLATFORM=offscreen`)
+> **Dernière mise à jour :** 2027-01-01 (fin de session)  
+> **Version courante :** `1.0.5` — paquet `releases/v1.0.5/epub-explorer_1.0.5_all.deb`, publié sur GitHub (tag `v1.0.5`, Release « latest ») ; **à installer** sur le poste (le 1.0.3 y est encore installé)  
+> **Versions publiées :** tags `v1.0.1` → `v1.0.5` ; Releases GitHub `v1.0.1`, `v1.0.4`, `v1.0.5`  
+> **Environnement :** Debian 13 (Trixie), GNOME Shell 48.7 sous **Wayland**, Python 3.13.5, PySide6 6.9.3, SQLite 3.46.1 (FTS5 `unicode61 remove_diacritics 2`), Node v22.24.0, Piper 1.4.1 (`~/.local/bin/piper`)  
+> **Tests :** **95 réussis, 5 ignorés** (`pytest`, interface hors écran `QT_QPA_PLATFORM=offscreen`) ; atelier web 12 / 12  
+> **Note :** la suite `pytest` se termine par une *erreur de segmentation* **après** le rapport (fermeture de Qt WebEngine hors écran) ; elle existait avant la 1.0.5 et n’affecte pas les résultats. La CI juge donc sur le rapport JUnit.
 
 Ce document est la **mémoire technique exhaustive** du projet : tout ce qui a été conçu, implémenté, corrigé et vérifié, l’état exact du dépôt et de la machine, et **tout** ce qu’il reste à faire. **Ne rien omettre lors des futures mises à jour.** Les copies `CONTEXT.md` (racine) et `epub_explorer_v1/CONTEXT.md` doivent rester identiques.
 
@@ -12,10 +13,10 @@ Ce document est la **mémoire technique exhaustive** du projet : tout ce qui a �
 
 ## 0. Pour reprendre demain (checklist rapide)
 
-1. `git switch release/1.0.2 && git pull` — tout le travail 1.0.2 + 1.0.3 + documentation est sur cette branche (poussée).
-2. Vérifier dans l’application installée (1.0.3) : logo dans le dock GNOME (après reconnexion si besoin), nouveau design, voix anglaise Lessac (high) par défaut, lecture fluide de l’*Atlas historique du climat*.
-3. **Construire la 1.0.4** : le code de la branche contient deux correctifs **postérieurs** au paquet 1.0.3 installé (fréquence audio par voix, Piper trouvé dans `~/.local/bin`) — voir `CHANGELOG.md`, section *Non publié*.
-4. Ouvrir la PR `release/1.0.2` → `main`, fusionner, taguer et publier la Release GitHub (voir § 6, priorité 0).
+1. `git switch main && git pull` — la 1.0.5 est fusionnée dans `main` ; la branche `release/1.0.5` est supprimée.
+2. **Installer la 1.0.5** (mot de passe sudo nécessaire) : `sudo apt install ./releases/v1.0.5/epub-explorer_1.0.5_all.deb`, puis vérifier sur le vrai bureau : thème sombre (Paramètres › Apparence), raccourcis (`F1`), voix Tom (44,1 kHz) et Kerstin (16 kHz) à la bonne vitesse, lecture de l’*Atlas historique du climat* dans l’ordre des colonnes avec la phrase entière surlignée.
+3. Regarder le premier passage de la **CI GitHub Actions** (`.github/workflows/ci.yml`) sur `main` et corriger ce qui échoue sur Ubuntu 24.04 (dépendances Qt, lintian).
+4. Fichiers `pnpm-lock.yaml` et `pnpm-workspace.yaml` non suivis à la racine (créés par un essai `pnpm`) : les supprimer ou les ajouter à `.gitignore` (le projet utilise `npm` et `package-lock.json`).
 
 ---
 
@@ -189,32 +190,73 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 - **Documentation** : section complète « 🔊 Voix » dans les deux README (installation de Piper par `pipx`, fonction `piper_voice`, voix recommandées en français, anglais, allemand, espagnol et italien avec qualité, fréquence et taille relevées sur le dépôt `rhasspy/piper-voices`, utilisation, limites, dépannage) ; README modernisés (icônes, admonitions GitHub, tableaux, capture Qt) ; ce CONTEXT ; CHANGELOG.
 - Les 18 adresses de voix ont été vérifiées (réponse HTTP valide), ainsi que la fréquence et le nombre de locuteurs des 14 voix recommandées.
 
-### 3.6 Git, GitHub et releases
+### 3.6 Version 1.0.4 — Voix à la bonne vitesse *(publiée : PR #3 `release/1.0.2` → `main` fusionnée `f5ced59`, tags `v1.0.2` `8fc2a31`, `v1.0.3` `bf2c541`, `v1.0.4` `f5ced59`, Release GitHub avec `.deb` + `SHA256SUMS`)*
+
+- Contenu du § 3.5 mis en paquet (fréquence audio par voix, Piper dans `~/.local/bin`). Vérifié par synthèse réelle : Tom 44 100 Hz → 4,35 s (8,71 s avec l’ancien 22 050 Hz), Kerstin 16 000 Hz → 4,61 s (3,34 s avant).
+- Atelier web : `npm install` échouait (`esbuild ^0.25` contre Vite 8 qui exige `^0.27 || ^0.28`) → `esbuild ^0.28`, `package-lock.json` versionné (commit `877d494`).
+
+### 3.7 Version 1.0.5 — Thème sombre et voix à la carte *(branche `release/1.0.5`, PR vers `main`, tag `v1.0.5`, Release GitHub)*
+
+**Lecture à voix haute**
+- `tts_engine.py` : `PiperModelInfo` / `piper_model_info()` (fréquence, `num_speakers`, `speaker_id_map`, langue) ; une voix par locuteur (`piper:<modèle>#<id>`, libellé « Upmc · Jessica », `MAX_LISTED_SPEAKERS = 12`) ; `--speaker N` transmis à Piper.
+- Nouveau `voice_catalog.py` : 16 voix recommandées (FR, EN, DE, ES, IT), voix installées (supprimables seulement dans `~/.local/share/epub-explorer/voices`), téléchargement **sur clic** : HTTPS, domaines `huggingface.co` / `hf.co` (redirections CDN comprises) uniquement, `.onnx.json` validé avant le modèle, fichiers `.part` puis `os.replace`, annulation, nettoyage.
+- Paramètres › *Voix de lecture* : état de Piper, tableau (langue, qualité, fréquence, taille), suppression vers la corbeille (`QFile.moveToTrash`), dossier, actualisation, téléchargement avec progression, option « langue d’après le livre ».
+- `config.py` : `tts_voice_by_lang`, `tts_speed_by_lang`, `tts_auto_language`, `ui_theme`, `workspace_state` (assainis au chargement).
+- Nouveau `pdf_layout.py` : pour les pages pdf2htmlEX, lecture des classes `x*` / `y*` / `fs*` / `m*` du CSS, découpage XY (bandes séparées de plus de 2,6 × la taille du corps), colonnes regroupées par abscisse, exposants rattachés ; titres conservés, légendes / notes / fragments de figures écartés. *Atlas* (192 pages) : 10 876 → 4 863 phrases. Limites : ~10 pages perdent des mots (nuages de mots), ligatures en police privée (« e ectue »), « […] » coupe les phrases.
+- Surlignage de la **phrase entière** : `TTS_HIGHLIGHT_JS` exécuté dans le monde isolé `ApplicationWorld` (le JavaScript du livre reste désactivé), API *CSS Custom Highlight* ; `text_skeleton()` / `locate_sentence()` pour le repli `QTextBrowser`. Le minutage de la phrase reste estimé (`estimate_sentence_duration_s`).
+- `src/lib/sentences.ts` : recollage des lignes PDF porté côté web (`mergeLineFragments`, `joinFragment`, `anchor`).
+
+**Interface**
+- `ui/theme.py` : jetons `LIGHT` / `DARK`, `token()`, `apply_theme(app, "system" | "light" | "dark")`, `resolve_mode()` ; `widgets.refresh_icons()` recolore les boutons (propriétés `ee_icon`, `ee_icon_primary`) ; chevrons de feuille de style générés par thème.
+- Paramètres › *Apparence* (Clair / Sombre / Système, suivi de `colorSchemeChanged`) et bouton *Raccourcis clavier…*.
+- Raccourcis (`main_window.py`, `SHORTCUTS`) : `Ctrl+K`, `Ctrl+F`, `Alt+←/→`, `F11`, `Ctrl+`/`Ctrl−`, `Ctrl+1/2/3`, `Ctrl+,`, `F1` ; les touches seules (`←`, `→`, `Espace`, `Échap`) passent par `keyPressEvent` et ne s’appliquent que si le widget qui a le focus ne les a pas consommées. *Un filtre d’événements Python sur toute l’application faisait planter Qt : à ne pas réintroduire.*
+- Barre latérale compacte sous 1180 px (largeur minimale 1045 → 888 px), aussi au démarrage sur petit écran ; `WorkspaceView.layout_state()` / `restore_layout_state()` enregistrés à la fermeture.
+- Bouton *Filtres* à icône, titres de table des matières sans élision, fond de la vue web vide aux couleurs du thème.
+- Atelier web : mêmes couleurs que la version de bureau (`#1F5C70`, `#184A5B`, `#F3F4F6`, `#101828`), police Inter en tête.
+
+**Robustesse et fonctions**
+- `ui/missing_files_dialog.py` : livres `missing`, relocalisation vérifiée par SHA-256 (`DatabaseManager.relink_book`), retrait confirmé.
+- Filtres éditeur et année (`list_publishers`, `list_publication_years`, `publisher_filter`, `year_from` / `year_to`), tri par date de publication.
+- `export.py` : favoris en Markdown, CSV (formules neutralisées) ou JSON (bouton *Exporter…* des Favoris). Il n’y a pas d’annotations libres : les passages favoris en tiennent lieu.
+- Option « Suivre les liens symboliques » (Paramètres › *Scan des dossiers*).
+- `compile_fts_query` normalise la requête en NFC.
+- `font_obfuscation.py` : polices IDPF (SHA-1 de l’identifiant unique, 1040 octets) et Adobe (UUID, 1024 octets) désobscurcies à la lecture ; autres algorithmes (DRM) ignorés.
+
+**Distribution**
+- `build_deb.sh` exécutable ; page de manuel `docs/epub-explorer.1` (+ renvois `.so`), `changelog.Debian.gz`, copyright DEP-5 complet, `Homepage`, droits normalisés, lanceurs `#!/bin/bash`.
+- `.github/workflows/ci.yml` : compilation, ruff, pytest offscreen (jugé sur le rapport JUnit), construction du `.deb`, lintian informatif ; web : `npm ci`, lint, tests, build.
+- Captures README refaites sur le vrai bureau (Wayland) à partir de la bibliothèque fictive des tests : `docs/assets/screenshot-qt-workspace.png` (clair) et `screenshot-qt-workspace-dark.png` (sombre). La capture hors écran ne rend pas Qt WebEngine (zone blanche).
+
+### 3.8 Git, GitHub et releases
 
 - Dépôt : `https://github.com/682bmhbzsf-sudo/EpubExplor` (remote `origin`), branche par défaut `main`.
 - PR #1 `release/1.0.1` → `main` : fusionnée (`bf41bf6`), branche supprimée ; tag annoté `v1.0.1` ; Release GitHub publiée (`.deb` + `SHA256SUMS`).
 - PR #2 `fix/tts-phrases-pdf` → `main` : fusionnée (`f795258`), branche supprimée.
 - Branche `release/1.0.2` (poussée) : `8fc2a31` (1.0.2) puis le commit de fin de session (1.0.3 + correctifs + documentation). **Pas de PR ouverte.**
-- Pas d’intégration continue : aucune vérification automatique sur GitHub.
+- PR #3 `release/1.0.2` → `main` fusionnée (`f5ced59`) ; tags `v1.0.2`, `v1.0.3`, `v1.0.4` ; Release `v1.0.4`.
+- Branche `release/1.0.5` créée depuis `main` : 1.0.5, puis PR vers `main`, tag `v1.0.5` et Release.
+- Intégration continue GitHub Actions depuis la 1.0.5 (`.github/workflows/ci.yml`).
 
 ---
 
 ## 4. État technique de la machine et de l’environnement
 
 - **Poste de développement réel** : Debian 13 (Trixie), GNOME 48.7 / Wayland. (Les sections héritées mentionnant un « sandbox AI Studio » sans dépôt Git sont obsolètes : le dépôt est cloné localement dans `~/claude-workspace/EpubExplor` avec remote GitHub.)
-- **Application installée** : paquet `epub-explorer` 1.0.3 (`/usr/lib/epub-explorer`, `/usr/bin/epub-explorer`, `/usr/share/applications/epub-explorer.desktop`, icône hicolor).
+- **Application installée** : paquet `epub-explorer` 1.0.3 (1.0.4 et 1.0.5 construits mais pas encore installés : `sudo` demande le mot de passe de l’utilisateur) (`/usr/lib/epub-explorer`, `/usr/bin/epub-explorer`, `/usr/share/applications/epub-explorer.desktop`, icône hicolor).
 - **Venv utilisateur** : `~/.local/share/epub-explorer/venv` (Python 3.13.5, PySide6 6.9.3) — utilisé aussi pour lancer les tests (`QT_QPA_PLATFORM=offscreen …/venv/bin/python -m pytest -q tests`).
 - **Données utilisateur** : `~/.local/share/epub-explorer/library.db` (bibliothèque réelle, dont l’*Atlas historique du climat*), `backups/`, `logs/`, `voices/` ; cache `~/.cache/epub-explorer/qss-icons/`.
-- **Atelier web** : `node_modules` **absent** dans le clone actuel → `npm install` nécessaire avant `npm run lint`, `npm run test:ui-logic`, `npm run dev`. Les numéros de version de `server.ts`, `src/App.tsx` et `src/components/SettingsView.tsx` ont été modifiés sans vérification `tsc` (changement de chaînes uniquement).
+- **Atelier web** : `node_modules` installé par `npm install` (lint, tests et build vérifiés en 1.0.5). Un ancien `node_modules` incomplet créé par `pnpm` a été déplacé hors du dépôt.
+- **Voix Piper** : `fr_FR-siwis-medium` (partagée avec LibreLector), `fr_FR-tom-medium`, `de_DE-kerstin-low`, `en_GB-alba-medium`, `en_US-lessac-high`… dans `~/.local/share/epub-explorer/voices`.
+- `lintian` **absent** du poste (installation impossible sans sudo) : il tourne dans la CI.
 - Paquets système utiles présents : `dpkg-deb`, `aplay`, `wget`, `curl`, `gh` (authentifié).
 
 ---
 
-## 5. Procédure de release (telle qu’appliquée pour 1.0.1 → 1.0.3)
+## 5. Procédure de release (telle qu’appliquée pour 1.0.1 → 1.0.5)
 
 1. Passer `__version__` (`epub_explorer/__init__.py`), les deux README, `server.ts` (`/api/release` : dossier, nom de fichier, version), `src/App.tsx` (bouton « Paquet .deb »), `src/components/SettingsView.tsx` à la nouvelle version.
 2. Ajouter l’entrée dans `CHANGELOG.md` **et** `epub_explorer_v1/CHANGELOG.md` (identiques), et en tête de `epub_explorer_v1/RELEASE_NOTES.md`.
-3. Lancer les tests ; supprimer les `__pycache__` ; construire avec `(umask 022 && bash ./build_deb.sh ../releases/vX.Y.Z)` depuis `epub_explorer_v1/` (le script n’est pas exécutable : `bash` explicite).
+3. Lancer les tests ; supprimer les `__pycache__` ; construire avec `(umask 022 && ./build_deb.sh ../releases/vX.Y.Z)` depuis `epub_explorer_v1/`.
 4. Vérifier : `dpkg-deb -f … Version`, propriétaires `root/root`, aucun `__pycache__` / `.pyc`, différence de liste de fichiers avec la version précédente, extraction (`dpkg-deb -x`) et tests sur le code extrait, `sha256sum -c SHA256SUMS`.
 5. **Ne jamais reconstruire un numéro déjà installé ou publié** : apt refuse de réinstaller une version identique ; incrémenter le numéro.
 6. Commit `chore(release): version X.Y.Z …`, push, PR vers `main`, fusion, tag annoté `vX.Y.Z`, Release GitHub avec `.deb` + `SHA256SUMS` (`gh release create vX.Y.Z --verify-tag …`).
@@ -223,55 +265,41 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 
 ## 6. Tout ce qu’il reste à faire (feuille de route complète)
 
-### Priorité 0 — Immédiat (prochaine session)
-1. **Vérifier la 1.0.3 installée** : logo d’EPUB Explorer dans le dock GNOME et le sélecteur de fenêtres (se reconnecter si l’ancienne association persiste) ; nouveau design sur un vrai affichage (les captures n’ont été faites que hors écran) ; voix Lessac (high) par défaut en anglais ; lecture fluide de l’Atlas avec Piper et surlignage du premier morceau de chaque phrase recollée.
-2. **Construire et installer la 1.0.4** avec les correctifs du § 3.5 (fréquence audio par voix, Piper dans `~/.local/bin`) ; tester une voix 16 kHz (`de_DE-kerstin-low`) et une voix 44,1 kHz (`fr_FR-tom-medium`).
-3. **Ouvrir la PR `release/1.0.2` → `main`**, la fusionner, taguer `v1.0.2` (sur `8fc2a31`), `v1.0.3` et `v1.0.4`, et publier les Releases GitHub (au minimum la dernière, avec `.deb` + `SHA256SUMS`). Décider s’il faut garder dans le dépôt les `.deb` jamais publiés (`releases/v1.0.2`, `releases/v1.0.3`) : chaque paquet pèse ~340 Ko.
-4. `npm install` puis `npm run lint`, `npm run test:ui-logic` et `npm run build` pour revalider l’atelier web.
+> Les points 1 à 38 de la feuille de route de la 1.0.4 ont été traités en 1.0.5, sauf ceux repris ci-dessous.
+
+### Priorité 0 — Immédiat
+1. Installer la 1.0.5 et la vérifier sur le vrai bureau (voir § 0), notamment le thème sombre (le thème du lecteur *Papier* reste clair : choisir *Sombre* dans la barre du lecteur) et la barre latérale compacte sur un écran de 1024 px.
+2. Premier passage de la CI : corriger les dépendances système ou les avertissements lintian relevés.
 
 ### Priorité 1 — Lecture à voix haute
-5. **Voix multi-locuteurs** (`en_US-libritts-high`, `fr_FR-upmc-medium`, `es_ES-sharvard-medium`…) : lire `num_speakers` / `speaker_id_map` dans le `.onnx.json`, proposer chaque locuteur comme une voix distincte et passer `--speaker` à Piper.
-6. **Gestion des voix dans l’application** (Paramètres) : liste des voix installées, ouverture du dossier, suppression, et téléchargement **déclenché explicitement par l’utilisateur** depuis `rhasspy/piper-voices` (jamais automatique, conformément aux principes), avec taille affichée et vérification des deux fichiers.
-7. **Langues de la liste** : ajouter les autres langues Piper (portugais, néerlandais, polonais…) ou dériver la liste des voix installées ; sélectionner automatiquement la langue à partir de `dc:language` du livre.
-8. Mémoriser la voix et la vitesse choisies par langue dans `settings.json`.
-9. Porter le recollage des lignes (§ 3.2) dans `src/lib/sentences.ts` (atelier web).
-10. Écouter et affiner les règles de recollage sur d’autres conversions PDF (colonnes multiples, légendes de figures, notes de bas de page intercalées) ; envisager l’ordre de lecture par position (`top` / `left` des blocs pdf2htmlEX) pour les mises en page en colonnes.
-11. Lecture de la phrase en cours avec mise en évidence plus précise dans la page (au-delà du premier morceau), sans activer JavaScript.
+3. Minutage exact de la phrase surlignée (aujourd’hui estimé d’après la longueur) : lire la durée réelle du WAV produit par Piper.
+4. Pages issues d’un PDF : ligatures dessinées par une police privée (ff, fi, fl → caractère PUA ou espace), « […] » qui coupe une phrase, nuages de mots écartés.
+5. Autres langues Piper dans le catalogue (portugais, néerlandais, polonais…) ; modèles de plus de 12 locuteurs (`libritts`) : choisir les locuteurs affichés.
+6. Thème du lecteur synchronisé avec le thème de l’interface (option).
 
 ### Priorité 2 — Interface
-12. **Thème sombre de l’interface** (les jetons de `theme.py` sont prêts : dupliquer la palette et la feuille de style, sélecteur Clair / Sombre / Système dans Paramètres, synchronisé avec le thème du lecteur).
-13. Remplacer les derniers indicateurs texte (`Filtres ▾` / `Filtres ▴`) par des icônes chevron.
-14. Table des matières : éviter la troncature des titres longs en zone étroite (infobulle avec le titre complet, ou retour à la ligne sans élision).
-15. Réduire encore la largeur minimale de la fenêtre (1045 px) pour les écrans de 1024 px ; mémoriser largeurs et replis des zones dans `settings.json` (limite P2).
-16. Persistance de la case cochée des volumes dans `scanner_view.py`.
-17. **Disques et indexation** : vérifier sur la machine réelle que la liste ne montre aucun montage technique (AppImage `fuse`, couches `overlayfs`…) et les filtrer si besoin.
-18. Raccourcis clavier : `Ctrl+K` / `Ctrl+F` (recherche), `←` / `→` (chapitres), `F11` (plein écran), `Ctrl++` / `Ctrl+-` (taille), `Espace` (lecture / pause).
-19. Harmoniser le design de l’atelier web avec la 1.0.3 (mêmes couleurs, icônes Lucide déjà disponibles côté React).
-20. Captures d’écran réelles (affichage GNOME, pas seulement hors écran) du Lecteur, de la Bibliothèque, du Scanner et des Paramètres pour le README.
+7. Persistance de la case cochée des volumes dans `scanner_view.py`.
+8. **Disques et indexation** : vérifier sur la machine réelle qu’aucun montage technique (`fuse`, `overlayfs`…) n’apparaît.
+9. Paramètres complets dans l’UI : emplacement de la base, police et thème par défaut du lecteur, taille de page.
+10. Liste complète des occurrences d’un chapitre dans la carte de résultat.
+11. Captures supplémentaires pour le README (Bibliothèque, Scanner, Paramètres, thème sombre du lecteur).
 
-### Priorité 3 — Validation réelle et robustesse
-21. Tester l’application installée sous **X11** (vérifier `StartupWMClass` / `WM_CLASS`), sur KDE et XFCE.
-22. Gros EPUB réels (romans, illustrés, EPUB 2 anciens, `cp1252`), montage / démontage à chaud de disques USB (`/media/$USER/...`), repli `QTextBrowser`.
-23. **Liens symboliques** : le parcours ignore les symlinks par défaut (`folder_crawler.py`) ; proposer une option documentée dans l’interface.
-24. Gestion UI des fichiers absents (re-lier vers un nouveau chemin, supprimer l’entrée orpheline après confirmation).
-25. Liste complète des occurrences d’un chapitre dans la carte de résultat.
-26. Paramètres complets dans l’UI : emplacement de la base, police / thème par défaut du lecteur, taille de page.
-27. Corriger la fragmentation des requêtes saisies en NFD dans `compile_fts_query` (`_SAFE_WORD_RE`, limite P2).
-28. Tests de charge et d’EPUB mal formés issus du terrain (`toc.ncx` cassé, images manquantes, encodages variés).
+### Priorité 3 — Validation réelle (à faire sur d’autres machines)
+12. Sous **X11** (`StartupWMClass` / `WM_CLASS`), KDE et XFCE : thème Système, raccourcis, icônes.
+13. Gros EPUB réels (illustrés, EPUB 2 anciens, `cp1252`), EPUB mal formés (`toc.ncx` cassé, images manquantes), polices obscurcies réelles.
+14. Branchement / débranchement à chaud de disques USB (`/media/$USER/...`) pendant un scan ; relocalisation d’un livre déplacé vers un autre disque.
 
-### Priorité 4 — Fonctionnalités éditoriales
-29. Recherche par facettes enrichies : plage d’années, éditeur, suggestions d’auteurs.
-30. Décodage des polices obfusquées IDPF / Adobe dans `reader_service.py` (jamais de contournement de DRM textuel).
-31. Export des favoris et annotations (Markdown, CSV, JSON) ; annotations libres.
-32. Recherche sémantique : documentation d’installation du modèle local pas à pas, indicateur de progression de l’indexation vectorielle.
+### Priorité 4 — Fonctionnalités
+15. Annotations libres (note attachée à un passage) et leur export.
+16. Suggestions d’auteurs dans la recherche.
+17. Recherche sémantique : installation pas à pas du modèle local, progression de l’indexation vectorielle.
 
-### Priorité 5 — Distribution et qualité
-33. `lintian` à 0 erreur : `Maintainer` réel, `changelog.Debian.gz`, page de manuel `man/man1/epub-explorer.1`, `copyright` complet.
-34. Signature GPG du `.deb` et de `SHA256SUMS` ; dépôt APT éventuel.
-35. **Intégration continue GitHub Actions** : `compileall`, tests Python (hors écran), `tsc --noEmit`, `npm run build`, construction du `.deb`, publication automatique sur GitHub Releases au tag.
-36. Rendre `build_deb.sh` exécutable dans le dépôt (`chmod +x`, actuellement non exécutable).
-37. Mettre à jour automatiquement le badge du nombre de tests (actuellement écrit à la main : 64).
-38. AppImage ou Flatpak (optionnel) pour d’autres distributions.
+### Priorité 5 — Distribution
+18. `Maintainer` réel dans `build_deb.sh` (aujourd’hui `release@local.invalid`, à remplacer par l’adresse que le mainteneur choisit de publier) et fichier `LICENSE` à la racine (le paquet déclare Apache-2.0 mais le dépôt n’a pas de fichier de licence).
+19. Signature GPG du `.deb` et de `SHA256SUMS` (nécessite la clé du mainteneur) ; dépôt APT éventuel.
+20. Publication automatique sur GitHub Releases au tag, depuis la CI.
+21. Badge du nombre de tests mis à jour automatiquement (écrit à la main : 95).
+22. AppImage ou Flatpak (optionnel) : WebEngine et Piper rendent l’empaquetage lourd ; à évaluer.
 
 ---
 
@@ -279,7 +307,7 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 
 - Mettre à jour `CONTEXT.md` (racine **et** `epub_explorer_v1/CONTEXT.md`, identiques) et les deux `CHANGELOG.md` (identiques) à chaque jalon ou correction.
 - Garder alignés sur le même numéro de version : `epub_explorer/__init__.py`, les deux `README.md`, `RELEASE_NOTES.md`, `server.ts` (`/api/release`), `src/App.tsx`, `src/components/SettingsView.tsx`.
-- Les couleurs de l’interface Qt ne se définissent que dans `ui/theme.py` ; les vues utilisent `objectName` et la propriété `role`.
+- Les couleurs de l’interface Qt ne se définissent que dans `ui/theme.py` (jetons `LIGHT` et `DARK`, lus par `token()` au moment de l’usage) ; les vues utilisent `objectName` et la propriété `role`, et posent leurs icônes avec `set_button_icon` pour qu’elles suivent le thème.
 - Les icônes s’ajoutent dans `ui/icons.py` (`_PATHS`, tracés 24×24 au trait).
 - Aucun téléchargement automatique (modèles d’IA, voix) : toute récupération réseau est déclenchée explicitement par l’utilisateur.
 - Ne jamais publier de secrets, clés API, données personnelles ou livres protégés par droits d’auteur dans le dépôt.
