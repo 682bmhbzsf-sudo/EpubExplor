@@ -6,7 +6,7 @@
 
 **Recherche plein texte locale, indexation SQLite FTS5, lecture sécurisée et lecture à voix haute de bibliothèques EPUB pour Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.3-1F5C70?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.4-1F5C70?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?style=flat-square&logo=qt&logoColor=white)](#-aperçu)
@@ -48,19 +48,19 @@
 > [!IMPORTANT]
 > Le paquet `.deb` ne modifie **jamais** les paquets Python système de Debian. Chaque utilisateur crée son environnement virtuel isolé avec `epub-explorer-setup`.
 
-1. **Récupérer le paquet** `epub-explorer_1.0.3_all.deb` et son `SHA256SUMS` dans [`releases/v1.0.3/`](releases/v1.0.3/), ou le reconstruire :
+1. **Récupérer le paquet** `epub-explorer_1.0.4_all.deb` et son `SHA256SUMS` dans [`releases/v1.0.4/`](releases/v1.0.4/), ou le reconstruire :
    ```bash
-   ./epub_explorer_v1/build_deb.sh releases/v1.0.3
+   ./epub_explorer_v1/build_deb.sh releases/v1.0.4
    ```
 2. **Vérifier l'empreinte SHA-256** :
    ```bash
-   cd releases/v1.0.3 && sha256sum -c SHA256SUMS
-   # Attendu : epub-explorer_1.0.3_all.deb: Réussi (ou OK)
+   cd releases/v1.0.4 && sha256sum -c SHA256SUMS
+   # Attendu : epub-explorer_1.0.4_all.deb: Réussi (ou OK)
    ```
 3. **Installer le paquet** et ses dépendances système (Python 3, venv, bibliothèques Qt WebEngine) :
    ```bash
    sudo apt update
-   sudo apt install ./epub-explorer_1.0.3_all.deb
+   sudo apt install ./epub-explorer_1.0.4_all.deb
    ```
 4. **Créer l'environnement virtuel Python utilisateur** (sans `sudo`, une seule fois) :
    ```bash
@@ -345,7 +345,7 @@ QT_QPA_PLATFORM=offscreen ~/.local/share/epub-explorer/venv/bin/python -m pytest
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-**64 tests réussis, 4 ignorés** (version 1.0.3) :
+**64 tests réussis, 4 ignorés** (version 1.0.4) :
 
 | Fichier | Contenu |
 | :--- | :--- |
@@ -409,6 +409,6 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer ~/.cache/epub-explor
 
 - 🧭 [CONTEXT.md](CONTEXT.md) — bilan complet de ce qui a été réalisé et feuille de route détaillée.
 - 📝 [CHANGELOG.md](CHANGELOG.md) — historique des modifications.
-- 🚀 [RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — notes de la release 1.0.3.
+- 🚀 [RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — notes de la release 1.0.4.
 - 🧠 [SEMANTIC_SEARCH.md](epub_explorer_v1/docs/SEMANTIC_SEARCH.md) — recherche sémantique locale optionnelle.
 - 🩹 [RAPPORT_CORRECTIONS_P2.md](RAPPORT_CORRECTIONS_P2.md) — corrections P2 (surlignage, trois zones).

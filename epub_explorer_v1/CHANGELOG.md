@@ -3,9 +3,9 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [1.0.4] — 2027-01-01 (Voix à la bonne vitesse)
 
-> Dans le code de la branche `release/1.0.2`, mais **pas dans le paquet `epub-explorer_1.0.3_all.deb`** déjà construit. Sera livré avec la prochaine version (1.0.4).
+Paquet `releases/v1.0.4/epub-explorer_1.0.4_all.deb`.
 
 ### Corrigé
 - **Fréquence audio des voix Piper** (`tts_engine.py`) : chaque modèle est lu à sa propre fréquence (`audio.sample_rate` de son `.onnx.json`), transmise à `aplay`, `pw-cat` ou `pacat`. Auparavant 22 050 Hz étaient imposés : `fr_FR-tom-medium` (44 100 Hz) passait au ralenti, `de_DE-kerstin-low` et `de_DE-ramona-low` (16 000 Hz) en accéléré.
