@@ -19,6 +19,7 @@ mkdir -p "${PKG_DIR}/usr/bin"
 mkdir -p "${PKG_DIR}/usr/share/applications"
 mkdir -p "${PKG_DIR}/usr/share/icons/hicolor/scalable/apps"
 mkdir -p "${PKG_DIR}/usr/share/doc/epub-explorer"
+mkdir -p "${PKG_DIR}/usr/share/man/man1"
 
 # Copier le code source applicatif (sans caches ni environnements locaux)
 cp -r "${PROJECT_DIR}/epub_explorer" "${PKG_DIR}/usr/lib/epub-explorer/"
@@ -39,7 +40,7 @@ chmod 0755 "${PKG_DIR}/usr/lib/epub-explorer/backup.sh"
 
 # Lanceur principal (utilise le venv utilisateur isolé)
 cat > "${PKG_DIR}/usr/bin/epub-explorer" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
 APP_DIR="/usr/lib/epub-explorer"
@@ -62,7 +63,7 @@ chmod 0755 "${PKG_DIR}/usr/bin/epub-explorer"
 
 # Assistant de configuration du venv utilisateur (sans modifier les paquets système)
 cat > "${PKG_DIR}/usr/bin/epub-explorer-setup" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
 APP_DIR="/usr/lib/epub-explorer"
@@ -94,7 +95,7 @@ chmod 0755 "${PKG_DIR}/usr/bin/epub-explorer-setup"
 
 # Interface CLI JSON autonome (stdlib Python 3)
 cat > "${PKG_DIR}/usr/bin/epub-explorer-cli" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 export PYTHONPATH="/usr/lib/epub-explorer${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -m epub_explorer.cli "$@"
@@ -103,7 +104,7 @@ chmod 0755 "${PKG_DIR}/usr/bin/epub-explorer-cli"
 
 # Utilitaire de sauvegarde SQLite
 cat > "${PKG_DIR}/usr/bin/epub-explorer-backup" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 exec /usr/lib/epub-explorer/backup.sh "$@"
 EOF
@@ -141,9 +142,51 @@ Upstream-Name: epub-explorer
 Source: Local project release ${VERSION}
 
 Files: *
-Copyright: 2026 EPUB Explorer
+Copyright: 2026-2027 EPUB Explorer contributors
 License: Apache-2.0
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+ .
+ http://www.apache.org/licenses/LICENSE-2.0
+ .
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ .
+ On Debian systems, the full text of the Apache License, Version 2.0
+ can be found in the file '/usr/share/common-licenses/Apache-2.0'.
 EOF
+
+# Journal Debian (changelog.Debian.gz), compressé de façon reproductible
+DEB_DATE="$(date -R -u -d "@${SOURCE_DATE_EPOCH:-$(git -C "${PROJECT_DIR}" log -1 --format=%ct 2>/dev/null || date +%s)}")"
+cat > "${WORK_DIR}/changelog.Debian" <<EOF
+epub-explorer (${VERSION}) unstable; urgency=medium
+
+  * Version ${VERSION}. Détail des changements :
+    /usr/share/doc/epub-explorer/CHANGELOG.md
+
+ -- EPUB Explorer Release <release@local.invalid>  ${DEB_DATE}
+EOF
+gzip -9n -c "${WORK_DIR}/changelog.Debian" > "${PKG_DIR}/usr/share/doc/epub-explorer/changelog.Debian.gz"
+
+# Pages de manuel (epub-explorer(1) ; les autres commandes renvoient vers elle)
+if [ -f "${PROJECT_DIR}/docs/epub-explorer.1" ]; then
+  sed "s/@VERSION@/${VERSION}/g" "${PROJECT_DIR}/docs/epub-explorer.1" | gzip -9n > "${PKG_DIR}/usr/share/man/man1/epub-explorer.1.gz"
+  for cmd in epub-explorer-setup epub-explorer-cli epub-explorer-backup; do
+    printf '.so man1/epub-explorer.1\n' | gzip -9n > "${PKG_DIR}/usr/share/man/man1/${cmd}.1.gz"
+  done
+fi
+
+# Droits normalisés, indépendants de l'umask de la machine de construction
+find "${PKG_DIR}/usr" -type d -exec chmod 0755 {} +
+find "${PKG_DIR}/usr" -type f -exec chmod 0644 {} +
+chmod 0755 "${PKG_DIR}/usr/bin/"* "${PKG_DIR}/usr/lib/epub-explorer/backup.sh"
+if [ -f "${PKG_DIR}/usr/lib/epub-explorer/benchmark_load.py" ]; then
+  chmod 0755 "${PKG_DIR}/usr/lib/epub-explorer/benchmark_load.py"
+fi
 
 # Calcul de la taille installée (en Kio)
 INSTALLED_SIZE="$(du -sk "${PKG_DIR}/usr" | awk '{print $1}')"
@@ -158,6 +201,7 @@ Installed-Size: ${INSTALLED_SIZE}
 Depends: python3 (>= 3.11), python3-venv, python3-pip, libegl1, libgl1, libxkbcommon-x11-0, libxcb-cursor0, libnss3, libnspr4, libdbus-1-3, libatk1.0-0, libatk-bridge2.0-0, libcups2, libdrm2, libgbm1, libasound2t64 | libasound2, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libpango-1.0-0, libcairo2
 Suggests: speech-dispatcher, espeak-ng, alsa-utils
 Maintainer: EPUB Explorer Release <release@local.invalid>
+Homepage: https://github.com/682bmhbzsf-sudo/EpubExplor
 Description: Recherche plein texte et lecture sécurisée de fichiers EPUB
  Application desktop locale pour Debian 13 permettant de scanner les disques
  montés, extraire les métadonnées et chapitres EPUB 2/3, indexer en incrémental

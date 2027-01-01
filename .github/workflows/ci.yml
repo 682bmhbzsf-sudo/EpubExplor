@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Application de bureau (Python, tests, paquet Debian)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: epub_explorer_v1
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QTWEBENGINE_DISABLE_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: epub_explorer_v1/requirements.txt
+      - name: Bibliothèques système de Qt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libasound2t64 \
+            libxcomposite1 libxdamage1 libxrandr2 libxtst6 libdbus-1-3 fontconfig
+      - name: Dépendances Python
+        run: pip install -r requirements.txt ruff
+      - name: Compilation
+        run: python -m compileall -q epub_explorer tests
+      - name: Analyse (erreurs pyflakes)
+        run: ruff check --select F epub_explorer/ui epub_explorer/export.py epub_explorer/font_obfuscation.py epub_explorer/pdf_layout.py epub_explorer/voice_catalog.py
+      - name: Tests
+        # WebEngine peut planter à la fermeture du processus en mode offscreen, après le
+        # rapport : on juge le résultat sur le rapport JUnit, pas sur le code de sortie.
+        run: |
+          set +e
+          python -m pytest -q -p no:cacheprovider --junitxml=pytest.xml tests
+          code=$?
+          set -e
+          python - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse("pytest.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          failures = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
+          print(f"tests={suite.get('tests')} échecs={failures} ignorés={suite.get('skipped')}")
+          sys.exit(1 if failures else 0)
+          PY
+          echo "code de sortie pytest : $code"
+      - name: Paquet Debian
+        run: |
+          find . -name __pycache__ -type d -prune -exec rm -rf {} +
+          (umask 022 && ./build_deb.sh "$RUNNER_TEMP/deb")
+          dpkg-deb --info "$RUNNER_TEMP"/deb/*.deb
+          dpkg-deb --contents "$RUNNER_TEMP"/deb/*.deb | grep -q usr/share/man/man1/epub-explorer.1.gz
+      - name: lintian
+        run: |
+          sudo apt-get install -y --no-install-recommends lintian
+          lintian --no-tag-display-limit "$RUNNER_TEMP"/deb/*.deb || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epub-explorer-deb
+          path: ${{ runner.temp }}/deb/
+
+  web:
+    name: Atelier web (TypeScript, tests, build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:ui-logic
+      - run: npm run build
