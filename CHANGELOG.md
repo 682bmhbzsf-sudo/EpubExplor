@@ -11,6 +11,16 @@ Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr
 ### Paquet
 - Avertissements lintian corrigés (0 erreur déjà en 1.0.5) : journal `changelog.gz` (nom attendu pour un paquet natif), script `prerm` vide supprimé, description limitée à 80 colonnes.
 
+### Tests
+- `test_resizable_splitters_and_window` part désormais de la barre latérale complète, comme sur un grand écran : il échoue sans le correctif de largeur minimale et passe avec (95 réussis, 5 ignorés).
+
+### Documentation
+- README : badge et section « Intégration continue » (tâches bureau et web, rapport JUnit), mention du défaut de redimensionnement de la 1.0.5.
+- CONTEXT : diagnostic du premier passage de la CI, PR #5, checklist de reprise et feuille de route mises à jour.
+
+### Intégration continue
+- Premier passage de GitHub Actions analysé : les deux tâches (bureau et web) passent sur la PR #5, lintian ne signale plus ni erreur ni avertissement.
+
 ## [1.0.5] — 2027-01-01 (Thème sombre et voix à la carte)
 
 Paquet `releases/v1.0.5/epub-explorer_1.0.5_all.deb`.

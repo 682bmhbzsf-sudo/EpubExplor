@@ -1,10 +1,11 @@
 # CONTEXT — EPUB Explorer
 
-> **Dernière mise à jour :** 2027-01-01 (fin de session)  
+> **Dernière mise à jour :** 2027-01-01 (fin de session, après le diagnostic de la CI)  
 > **Version courante :** `1.0.5` — paquet `releases/v1.0.5/epub-explorer_1.0.5_all.deb`, publié sur GitHub (tag `v1.0.5`, Release « latest ») ; **à installer** sur le poste (le 1.0.3 y est encore installé)  
 > **Versions publiées :** tags `v1.0.1` → `v1.0.5` ; Releases GitHub `v1.0.1`, `v1.0.4`, `v1.0.5`  
+> **Travail en cours :** branche `fix/compact-resize`, **PR #5 ouverte et non fusionnée**, CI verte (correctif de redimensionnement + avertissements lintian) ; section « Non publié » des CHANGELOG. Prochaine version prévue : **1.0.6**  
 > **Environnement :** Debian 13 (Trixie), GNOME Shell 48.7 sous **Wayland**, Python 3.13.5, PySide6 6.9.3, SQLite 3.46.1 (FTS5 `unicode61 remove_diacritics 2`), Node v22.24.0, Piper 1.4.1 (`~/.local/bin/piper`)  
-> **Tests :** **95 réussis, 5 ignorés** (`pytest`, interface hors écran `QT_QPA_PLATFORM=offscreen`) ; atelier web 12 / 12  
+> **Tests :** **95 réussis, 5 ignorés** en local (`pytest`, interface hors écran `QT_QPA_PLATFORM=offscreen`) ; atelier web 12 / 12 ; CI GitHub Actions : 123 cas JUnit, 0 échec, 5 ignorés (le rapport JUnit compte aussi les sous-suites `unittest`)  
 > **Note :** la suite `pytest` se termine par une *erreur de segmentation* **après** le rapport (fermeture de Qt WebEngine hors écran) ; elle existait avant la 1.0.5 et n’affecte pas les résultats. La CI juge donc sur le rapport JUnit.
 
 Ce document est la **mémoire technique exhaustive** du projet : tout ce qui a été conçu, implémenté, corrigé et vérifié, l’état exact du dépôt et de la machine, et **tout** ce qu’il reste à faire. **Ne rien omettre lors des futures mises à jour.** Les copies `CONTEXT.md` (racine) et `epub_explorer_v1/CONTEXT.md` doivent rester identiques.
@@ -13,10 +14,15 @@ Ce document est la **mémoire technique exhaustive** du projet : tout ce qui a �
 
 ## 0. Pour reprendre demain (checklist rapide)
 
-1. `git switch main && git pull` — la 1.0.5 est fusionnée dans `main` ; la branche `release/1.0.5` est supprimée.
-2. **Installer la 1.0.5** (mot de passe sudo nécessaire) : `sudo apt install ./releases/v1.0.5/epub-explorer_1.0.5_all.deb`, puis vérifier sur le vrai bureau : thème sombre (Paramètres › Apparence), raccourcis (`F1`), voix Tom (44,1 kHz) et Kerstin (16 kHz) à la bonne vitesse, lecture de l’*Atlas historique du climat* dans l’ordre des colonnes avec la phrase entière surlignée.
-3. Regarder le premier passage de la **CI GitHub Actions** (`.github/workflows/ci.yml`) sur `main` et corriger ce qui échoue sur Ubuntu 24.04 (dépendances Qt, lintian).
-4. Fichiers `pnpm-lock.yaml` et `pnpm-workspace.yaml` non suivis à la racine (créés par un essai `pnpm`) : les supprimer ou les ajouter à `.gitignore` (le projet utilise `npm` et `package-lock.json`).
+1. La copie locale est sur la branche **`fix/compact-resize`** (PR #5, https://github.com/682bmhbzsf-sudo/EpubExplor/pull/5). Vérifier que la CI de la PR est toujours verte (`gh pr checks 5`), puis **fusionner la PR #5** (commit de fusion, comme les PR précédentes), supprimer la branche, `git switch main && git pull`. *Décision de l’utilisateur en attente : fusionner seulement, ou fusionner et publier la 1.0.6.*
+2. **Publier la 1.0.6** (procédure § 5) : elle contient le correctif de redimensionnement et le paquet sans avertissement lintian. La 1.0.5 publiée contient le défaut ; on ne reconstruit jamais un numéro déjà publié. Transformer la section « Non publié » des deux CHANGELOG en `## [1.0.6] — <date>`, ajouter l’entrée dans `RELEASE_NOTES.md`, passer tous les numéros de version (liste § 7), construire `releases/v1.0.6/`, vérifier que la CI du tag est verte, puis tag `v1.0.6` et Release GitHub.
+3. **Installer** la dernière version (mot de passe sudo nécessaire, à faire par l’utilisateur) : `sudo apt install ./releases/v1.0.6/epub-explorer_1.0.6_all.deb` (ou `v1.0.5` si la 1.0.6 n’est pas encore construite ; le poste a encore la 1.0.3). Vérifier ensuite sur le vrai bureau :
+   - le thème sombre (Paramètres › Apparence) ;
+   - les raccourcis (`F1`) ;
+   - les voix Tom (44,1 kHz) et Kerstin (16 kHz), qui doivent être lues à la bonne vitesse ;
+   - la lecture de l’*Atlas historique du climat* dans l’ordre des colonnes, avec la phrase entière surlignée ;
+   - en 1.0.6 : l’aimantation de la fenêtre sur une moitié d’écran, qui doit la faire passer en barre latérale compacte.
+4. Les fichiers `pnpm-lock.yaml` et `pnpm-workspace.yaml` ne sont pas suivis à la racine ; ils viennent d’un essai `pnpm`. Les supprimer ou les ajouter à `.gitignore`, car le projet utilise `npm` et `package-lock.json`.
 
 ---
 
@@ -235,19 +241,52 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 - Branche `release/1.0.2` (poussée) : `8fc2a31` (1.0.2) puis le commit de fin de session (1.0.3 + correctifs + documentation). **Pas de PR ouverte.**
 - PR #3 `release/1.0.2` → `main` fusionnée (`f5ced59`) ; tags `v1.0.2`, `v1.0.3`, `v1.0.4` ; Release `v1.0.4`.
 - Branche `release/1.0.5` créée depuis `main` : 1.0.5, puis PR vers `main`, tag `v1.0.5` et Release.
-- Intégration continue GitHub Actions depuis la 1.0.5 (`.github/workflows/ci.yml`).
+- PR #4 `release/1.0.5` → `main` fusionnée (`726ecc7`) ; tag `v1.0.5` ; Release `v1.0.5` (« latest »).
+- Intégration continue GitHub Actions depuis la 1.0.5 (`.github/workflows/ci.yml`) ; premiers passages en échec, voir § 3.9.
+- PR #5 `fix/compact-resize` → `main` : **ouverte, CI verte, non fusionnée** (commits `63a3191`, `2639c3a`, plus le commit de documentation de fin de session).
+- Conventions Git : commits de fusion (pas de rebase ni de force-push), messages de commit en français au format *Conventional Commits* (`fix(ui): …`, `build(deb): …`, `chore(release): …`), terminés par la ligne `Co-Authored-By` de l’assistant ; descriptions de PR terminées par la mention « Generated with Claude Code ».
+
+### 3.9 Après la 1.0.5 — Premier passage de la CI et PR #5 *(branche `fix/compact-resize`, non fusionnée, pas encore dans un paquet)*
+
+**Diagnostic de la CI**
+- Les premiers passages de la CI (sur `release/1.0.5`, la PR #4 et `main`) ont **tous échoué** dans la tâche *Application de bureau* ; la tâche *Atelier web* passait.
+- Test en échec : `test_resizable_splitters_and_window` (`tests/test_workspace_ui.py`) — après `resize(1024, 700)`, la fenêtre mesurait **1066 px** (limite du test : 1060).
+- **Cause réelle (un vrai défaut de la 1.0.5, pas un problème de CI)** : sur un écran large, la fenêtre démarre avec la barre latérale complète (224 px). La largeur minimale qu’elle imposait (~1045 px en local, 1066 sur la CI avec d’autres polices) empêchait Qt d’appliquer un redimensionnement direct à 1024 px. `resizeEvent` ne se déclenchait donc jamais sous le seuil de 1180 px et la barre ne passait pas en mode compact. Au redimensionnement à la souris, la fenêtre passe par des largeurs intermédiaires et le problème n’apparaît pas ; il se voit lors d’une aimantation sur une moitié d’écran ou d’une mosaïque.
+- Localement, le test passait parce que l’écran virtuel `offscreen` (800 px) faisait démarrer l’application déjà en mode compact ; reproduit en forçant la barre complète : 1045 px.
+
+**Correctif (commit `63a3191`, `ui/main_window.py`, `MainWindow.__init__`)**
+```python
+self._sidebar_compact = False
+self._set_sidebar_compact(True)
+self.centralWidget().setMinimumWidth(self.centralWidget().minimumSizeHint().width())
+self._set_sidebar_compact(False)
+```
+La largeur minimale de la fenêtre est désormais celle du mode compact (~888 px). Le vérificateur de petit écran existant s’applique ensuite. Vérifié : 1045 → 1024 px, barre compacte.
+- Test renforcé : `self.win._set_sidebar_compact(False)` avant `resize(1024, 700)`, puis assertions `width() <= 1024` et `_sidebar_compact`. Il échoue sans le correctif (2 échecs : classes avec et sans livre) et passe avec.
+
+**Avertissements lintian (commit `2639c3a`, `build_deb.sh`)** — la 1.0.5 avait 0 erreur et 3 avertissements :
+- `wrong-name-for-changelog-of-native-package` → `usr/share/doc/epub-explorer/changelog.gz` (au lieu de `changelog.Debian.gz`) ;
+- `maintainer-script-empty prerm` → script `prerm` supprimé (il ne faisait rien ; les données utilisateur ne sont de toute façon jamais touchées) ;
+- `extended-description-line-too-long` → description longue reformatée à 80 colonnes au plus.
+
+**Résultats**
+- CI `53188676309` (correctif seul) : succès ; CI `53188930991` (sur `2639c3a`) : succès des deux tâches, 123 cas, 0 échec, 5 ignorés, **aucune ligne E: ni W: de lintian**.
+- Tests locaux : 95 réussis, 5 ignorés. Construction locale vérifiée : `changelog.gz` présent, pas de `prerm`.
+- CHANGELOG : section `## [Non publié]` (Corrigé + Paquet) ; l’entrée 1.0.5 n’a pas été modifiée (elle décrit le paquet publié).
+- README : badge de la CI, section « Intégration continue », mention du défaut de la 1.0.5.
 
 ---
 
 ## 4. État technique de la machine et de l’environnement
 
 - **Poste de développement réel** : Debian 13 (Trixie), GNOME 48.7 / Wayland. (Les sections héritées mentionnant un « sandbox AI Studio » sans dépôt Git sont obsolètes : le dépôt est cloné localement dans `~/claude-workspace/EpubExplor` avec remote GitHub.)
-- **Application installée** : paquet `epub-explorer` 1.0.3 (1.0.4 et 1.0.5 construits mais pas encore installés : `sudo` demande le mot de passe de l’utilisateur) (`/usr/lib/epub-explorer`, `/usr/bin/epub-explorer`, `/usr/share/applications/epub-explorer.desktop`, icône hicolor).
+- **Application installée** : paquet `epub-explorer` 1.0.3 (1.0.4 et 1.0.5 construits mais pas encore installés : `sudo` demande le mot de passe de l’utilisateur, qui doit lancer la commande lui-même) (`/usr/lib/epub-explorer`, `/usr/bin/epub-explorer`, `/usr/share/applications/epub-explorer.desktop`, icône hicolor).
 - **Venv utilisateur** : `~/.local/share/epub-explorer/venv` (Python 3.13.5, PySide6 6.9.3) — utilisé aussi pour lancer les tests (`QT_QPA_PLATFORM=offscreen …/venv/bin/python -m pytest -q tests`).
 - **Données utilisateur** : `~/.local/share/epub-explorer/library.db` (bibliothèque réelle, dont l’*Atlas historique du climat*), `backups/`, `logs/`, `voices/` ; cache `~/.cache/epub-explorer/qss-icons/`.
 - **Atelier web** : `node_modules` installé par `npm install` (lint, tests et build vérifiés en 1.0.5). Un ancien `node_modules` incomplet créé par `pnpm` a été déplacé hors du dépôt.
 - **Voix Piper** : `fr_FR-siwis-medium` (partagée avec LibreLector), `fr_FR-tom-medium`, `de_DE-kerstin-low`, `en_GB-alba-medium`, `en_US-lessac-high`… dans `~/.local/share/epub-explorer/voices`.
-- `lintian` **absent** du poste (installation impossible sans sudo) : il tourne dans la CI.
+- `lintian` **absent** du poste (installation impossible sans sudo) : il tourne dans la CI (lire ses lignes `E:` / `W:` dans le journal de l’étape *lintian* ; l’étape ne bloque pas la CI, `|| true`).
+- `ruff` : `~/.local/bin/ruff`. Captures d’écran réelles : lancer l’application avec `QT_QPA_PLATFORM=wayland` (la capture `offscreen` rend la zone WebEngine blanche).
 - Paquets système utiles présents : `dpkg-deb`, `aplay`, `wget`, `curl`, `gh` (authentifié).
 
 ---
@@ -259,7 +298,8 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 3. Lancer les tests ; supprimer les `__pycache__` ; construire avec `(umask 022 && ./build_deb.sh ../releases/vX.Y.Z)` depuis `epub_explorer_v1/`.
 4. Vérifier : `dpkg-deb -f … Version`, propriétaires `root/root`, aucun `__pycache__` / `.pyc`, différence de liste de fichiers avec la version précédente, extraction (`dpkg-deb -x`) et tests sur le code extrait, `sha256sum -c SHA256SUMS`.
 5. **Ne jamais reconstruire un numéro déjà installé ou publié** : apt refuse de réinstaller une version identique ; incrémenter le numéro.
-6. Commit `chore(release): version X.Y.Z …`, push, PR vers `main`, fusion, tag annoté `vX.Y.Z`, Release GitHub avec `.deb` + `SHA256SUMS` (`gh release create vX.Y.Z --verify-tag …`).
+6. Commit `chore(release): version X.Y.Z …`, push, PR vers `main`, **attendre la CI verte** (`gh pr checks <n>` ; lintian sans ligne `E:` / `W:`), fusion, tag annoté `vX.Y.Z`, Release GitHub avec `.deb` + `SHA256SUMS` (`gh release create vX.Y.Z --verify-tag …`).
+7. Mettre à jour le badge du nombre de tests des deux README, le CONTEXT et la checklist § 0.
 
 ---
 
@@ -268,8 +308,9 @@ Détail complet : [`RAPPORT_CORRECTIONS_P2.md`](RAPPORT_CORRECTIONS_P2.md).
 > Les points 1 à 38 de la feuille de route de la 1.0.4 ont été traités en 1.0.5, sauf ceux repris ci-dessous.
 
 ### Priorité 0 — Immédiat
-1. Installer la 1.0.5 et la vérifier sur le vrai bureau (voir § 0), notamment le thème sombre (le thème du lecteur *Papier* reste clair : choisir *Sombre* dans la barre du lecteur) et la barre latérale compacte sur un écran de 1024 px.
-2. Premier passage de la CI : corriger les dépendances système ou les avertissements lintian relevés.
+1. Fusionner la PR #5 (CI verte) et publier la **1.0.6** (voir § 0 et § 5).
+2. Installer la dernière version et la vérifier sur le vrai bureau (voir § 0), notamment le thème sombre (le thème du lecteur *Papier* reste clair : choisir *Sombre* dans la barre du lecteur) et la barre latérale compacte avec une fenêtre aimantée sur une moitié d’écran (1024 px ou moins).
+- *CI* : le premier passage est traité (§ 3.9). Il reste à rendre lintian bloquant dans la CI maintenant qu’il ne signale plus rien (retirer `|| true`, ou échouer sur `E:`), et à corriger l’erreur de segmentation de fin de `pytest` (fermeture de Qt WebEngine hors écran) pour pouvoir juger la CI sur le code de sortie.
 
 ### Priorité 1 — Lecture à voix haute
 3. Minutage exact de la phrase surlignée (aujourd’hui estimé d’après la longueur) : lire la durée réelle du WAV produit par Piper.
