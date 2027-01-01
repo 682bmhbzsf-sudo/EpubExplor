@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from .epub_detector import is_safe_zip_member_path
+from .pdf_layout import is_pdf2htmlex_page, parse_layout_css, reading_order_text
 from .text_processor import extract_text_from_html, sanitize_css_for_reader, sanitize_epub_html_for_reader
 
 # S'assurer que les types MIME courants dans les EPUB 2/3 sont toujours connus sur Debian
@@ -1047,8 +1048,50 @@ class EpubReaderService:
             if not member:
                 raise FileNotFoundError(f"Chapitre introuvable dans l'archive : {source_href}")
             raw_bytes = zf.read(member)
+            if is_pdf2htmlex_page(raw_bytes):
+                ordered = self._pdf_layout_reading_text(zf, names_map, lower_map, member, raw_bytes)
+                if ordered:
+                    return ordered
             clean_text, _title = extract_text_from_html(raw_bytes)
             return clean_text
+
+    _LINKED_CSS_RE = re.compile(rb"<link\b[^>]*>", re.IGNORECASE)
+    _HREF_RE = re.compile(rb"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+
+    def _pdf_layout_reading_text(
+        self,
+        zf: zipfile.ZipFile,
+        names_map: Dict[str, str],
+        lower_map: Dict[str, str],
+        member: str,
+        raw_bytes: bytes,
+    ) -> str:
+        """Texte d'une page pdf2htmlEX dans l'ordre de lecture (colonnes, titres, notes)."""
+        base_dir = posixpath.dirname(member)
+        css_texts: List[str] = []
+        for tag in self._LINKED_CSS_RE.findall(raw_bytes[:20000]):
+            if b"stylesheet" not in tag.lower():
+                continue
+            href_match = self._HREF_RE.search(tag)
+            if not href_match:
+                continue
+            href = href_match.group(1).decode("utf-8", errors="replace").split("#", 1)[0]
+            target = posixpath.normpath(posixpath.join(base_dir, urllib.parse.unquote(href)))
+            if not is_safe_zip_member_path(target):
+                continue
+            css_member = names_map.get(target) or lower_map.get(target.lower())
+            if not css_member:
+                continue
+            info = zf.getinfo(css_member)
+            if info.file_size > 8 * 1024 * 1024:
+                continue
+            css_texts.append(zf.read(css_member).decode("utf-8", errors="replace"))
+        if not css_texts:
+            return ""
+        try:
+            return reading_order_text(raw_bytes, parse_layout_css(css_texts)) or ""
+        except Exception:  # structure inattendue : repli sur l'extraction simple
+            return ""
 
     def extract_page_list(self, epub_path: str | Path) -> List[Dict[str, str]]:
         """Retourne la pagination imprimée (EPUB 3 page-list ou EPUB 2 NCX pageList) si présente."""

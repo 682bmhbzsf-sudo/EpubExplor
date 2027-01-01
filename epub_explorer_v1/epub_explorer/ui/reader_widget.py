@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import html
+import json
 import urllib.parse
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -48,6 +49,7 @@ from ..tts_engine import (
     Sentence,
     TTSVoice,
     discover_local_voices,
+    locate_sentence,
     pick_best_voice,
     split_sentences,
 )
@@ -56,10 +58,80 @@ from ..voice_catalog import LANGUAGE_NAMES
 EPUB_SCHEME = b"epub"
 EPUB_SCHEME_STR = "epub"
 
+# Surlignage de la phrase lue, exécuté dans le monde isolé ApplicationWorld de Qt WebEngine :
+# le JavaScript du livre reste désactivé (JavascriptEnabled ne concerne que le MainWorld), seul ce
+# script de l'application lit le DOM. La phrase est retrouvée par son « squelette » (lettres et
+# chiffres en minuscules) pour traverser les blocs d'une page issue d'un PDF, puis surlignée en
+# entier avec l'API CSS Custom Highlight, sans modifier le document.
+TTS_HIGHLIGHT_JS = r"""
+(function (sentence, ratio, clear) {
+  try {
+    if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return false;
+    if (clear) { CSS.highlights.delete('ee-tts'); window.__eeLast = -1; return true; }
+    const isWord = (ch) => /[\p{L}\p{N}]/u.test(ch);
+    const body = document.body;
+    if (!body) return false;
+    let idx = window.__eeIndex;
+    if (!idx || idx.doc !== document || idx.len !== body.textContent.length) {
+      const nodes = [], skel = [], map = [];
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          const el = n.parentElement;
+          if (!el || el.closest('script,style,title,noscript')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const data = n.data, ni = nodes.length;
+        nodes.push(n);
+        for (let i = 0; i < data.length; i++) {
+          const ch = data[i];
+          if (isWord(ch)) { skel.push(ch.toLowerCase()[0]); map.push(ni, i); }
+        }
+      }
+      idx = window.__eeIndex = { doc: document, len: body.textContent.length, nodes, skel: skel.join(''), map };
+      window.__eeLast = -1;
+      if (!window.__eeSheet || window.__eeSheet.doc !== document) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('::highlight(ee-tts){background-color:#FDE68A;color:#111827;}');
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        window.__eeSheet = { doc: document };
+      }
+    }
+    let needle = '';
+    for (const ch of sentence) if (isWord(ch)) needle += ch.toLowerCase()[0];
+    if (needle.length < 2) return false;
+    const hay = idx.skel;
+    for (const probe of [needle, needle.slice(0, 40)]) {
+      const starts = [];
+      for (let p = hay.indexOf(probe); p !== -1; p = hay.indexOf(probe, p + 1)) starts.push(p);
+      if (!starts.length) continue;
+      const last = window.__eeLast ?? -1;
+      const target = ratio * hay.length;
+      const next = starts.find((st) => st >= last);
+      const start = (last >= 0 && next !== undefined) ? next
+        : starts.reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a);
+      const end = Math.min(start + needle.length, hay.length) - 1;
+      const range = document.createRange();
+      range.setStart(idx.nodes[idx.map[2 * start]], idx.map[2 * start + 1]);
+      range.setEnd(idx.nodes[idx.map[2 * end]], idx.map[2 * end + 1] + 1);
+      CSS.highlights.set('ee-tts', new Highlight(range));
+      window.__eeLast = end + 1;
+      const rect = range.getBoundingClientRect();
+      const h = window.innerHeight || document.documentElement.clientHeight;
+      if (rect.top < 48 || rect.bottom > h - 48) window.scrollBy(0, rect.top - h / 3);
+      return true;
+    }
+    return false;
+  } catch (e) { return false; }
+})(%s, %s, %s)
+"""
+
 try:
     from PySide6.QtWebEngineCore import (  # type: ignore
         QWebEnginePage,
         QWebEngineProfile,
+        QWebEngineScript,
         QWebEngineSettings,
         QWebEngineUrlRequestInfo,
         QWebEngineUrlRequestInterceptor,
@@ -736,7 +808,7 @@ class ReaderWidget(QWidget):
         self.sentence_list.blockSignals(False)
 
         # 2) Surligner et défiler automatiquement DANS le vrai rendu EPUB (sans JavaScript !)
-        self._highlight_sentence_in_view(sentence.highlight_text)
+        self._highlight_sentence_in_view(sentence)
 
         # 3) Mettre à jour la progression réelle depuis l'index de phrase lu
         if len(self._sentences) > 1:
@@ -749,35 +821,58 @@ class ReaderWidget(QWidget):
             f"Lecture audio locale (hors ligne) · Phrase {idx + 1} / {len(self._sentences)} — {sentence.text[:90]}"
         )
 
-    def _highlight_sentence_in_view(self, sentence_text: str) -> None:
-        # Utiliser un extrait suffisant mais court pour résister aux coupures inline (sup/sub/em)
-        snippet = " ".join(sentence_text.split()).strip()
-        if len(snippet) > 90:
-            words = snippet.split(" ")
-            snippet = " ".join(words[:12])
-        if not snippet:
-            return
+    def _sentence_ratio(self, sentence: Sentence) -> float:
+        total = self._sentences[-1].char_end if self._sentences else 0
+        return max(0.0, min(1.0, sentence.char_start / float(total))) if total else 0.0
 
+    def _highlight_sentence_in_view(self, sentence: Sentence) -> None:
         if self.web_view is not None:
-            # findText est géré nativement par Chromium même avec JavascriptEnabled=False
-            self.web_view.findText(snippet)
-        elif self.text_browser is not None:
+            # Phrase entière, même répartie sur plusieurs blocs (monde isolé, JS du livre désactivé)
+            script = TTS_HIGHLIGHT_JS % (json.dumps(sentence.text), f"{self._sentence_ratio(sentence):.4f}", "false")
+            self.web_view.page().runJavaScript(
+                script,
+                QWebEngineScript.ScriptWorldId.ApplicationWorld,
+                lambda ok, s=sentence: self._on_sentence_highlighted(bool(ok), s),
+            )
+            return
+        if self.text_browser is not None:
             doc = self.text_browser.document()
-            cursor = doc.find(snippet)
-            if not cursor.isNull():
-                fmt = QTextCharFormat()
-                fmt.setBackground(QColor("#FEF08A"))
-                fmt.setForeground(QColor("#181C22"))
-                sel = QTextEdit.ExtraSelection()
-                sel.cursor = cursor
-                sel.format = fmt
-                self.text_browser.setExtraSelections([sel])
-                self.text_browser.setTextCursor(cursor)
-                self.text_browser.ensureCursorVisible()
+            found = locate_sentence(doc.toPlainText(), sentence.text, self._sentence_ratio(sentence))
+            if found is None:
+                return
+            cursor = QTextCursor(doc)
+            cursor.setPosition(found[0])
+            cursor.setPosition(found[1], QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setBackground(QColor("#FDE68A"))
+            fmt.setForeground(QColor("#111827"))
+            sel = QTextEdit.ExtraSelection()
+            sel.cursor = cursor
+            sel.format = fmt
+            self.text_browser.setExtraSelections([sel])
+            visible = QTextCursor(doc)
+            visible.setPosition(found[0])
+            self.text_browser.setTextCursor(visible)
+            self.text_browser.ensureCursorVisible()
+
+    def _on_sentence_highlighted(self, ok: bool, sentence: Sentence) -> None:
+        if ok or self.web_view is None:
+            if ok and self.web_view is not None:
+                self.web_view.findText("")
+            return
+        # Repli : recherche native de Chromium sur le premier morceau visible de la phrase
+        snippet = " ".join(sentence.highlight_text.split()).strip()
+        if len(snippet) > 90:
+            snippet = " ".join(snippet.split(" ")[:12])
+        if snippet:
+            self.web_view.findText(snippet)
 
     def _clear_reader_sentence_highlight(self) -> None:
         if self.web_view is not None:
             self.web_view.findText("")
+            self.web_view.page().runJavaScript(
+                TTS_HIGHLIGHT_JS % ('""', "0", "true"), QWebEngineScript.ScriptWorldId.ApplicationWorld
+            )
         elif self.text_browser is not None:
             self.text_browser.setExtraSelections([])
 
@@ -942,8 +1037,8 @@ class ReaderWidget(QWidget):
                 if bar is not None and bar.maximum() > 0:
                     bar.setValue(int(round(ratio * bar.maximum())))
             elif self.web_view is not None and self._sentences:
-                # Sans JavaScript, Chromium findText permet de se repositionner sur la phrase sauvegardée
-                self._highlight_sentence_in_view(self._sentences[self._active_sentence_index].text)
+                # Se repositionner sur la phrase sauvegardée (surlignage isolé, repli findText)
+                self._highlight_sentence_in_view(self._sentences[self._active_sentence_index])
         finally:
             self._suppress_position_save = False
 

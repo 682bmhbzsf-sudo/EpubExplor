@@ -268,6 +268,53 @@ def split_sentences(text: str) -> List[Sentence]:
     return sentences
 
 
+def text_skeleton(text: str) -> Tuple[str, List[int]]:
+    """
+    Squelette de comparaison : lettres et chiffres en minuscules, avec la position de chacun
+    dans le texte d'origine. Espaces, coupures de ligne et ponctuation n'y comptent pas, ce qui
+    permet de retrouver une phrase recollée dans un rendu découpé en blocs.
+    (Même règle que le script de surlignage injecté dans Qt WebEngine.)
+    """
+    chars: List[str] = []
+    positions: List[int] = []
+    for i, ch in enumerate(text):
+        if ch.isalnum():
+            chars.append(ch.lower()[:1])
+            positions.append(i)
+    return "".join(chars), positions
+
+
+def locate_sentence(haystack: str, sentence: str, hint_ratio: float = 0.0, after: int = -1) -> Optional[Tuple[int, int]]:
+    """
+    Position (début, fin exclue) de `sentence` dans `haystack`, en comparant leurs squelettes.
+    Si la phrase apparaît plusieurs fois : première occurrence après `after`, sinon la plus proche
+    de `hint_ratio` (position relative attendue). Si la phrase entière est introuvable, repli sur
+    son début (40 premiers caractères de squelette).
+    """
+    hay, positions = text_skeleton(haystack)
+    needle, _ = text_skeleton(sentence)
+    if not hay or len(needle) < 2:
+        return None
+    for probe in (needle, needle[:40]):
+        if len(probe) < 2:
+            continue
+        starts: List[int] = []
+        idx = hay.find(probe)
+        while idx != -1:
+            starts.append(idx)
+            idx = hay.find(probe, idx + 1)
+        if not starts:
+            continue
+        span = min(len(needle), len(hay))
+        after_skel = next((k for k, pos in enumerate(positions) if pos > after), len(positions)) if after >= 0 else -1
+        following = [st for st in starts if st >= after_skel] if after_skel >= 0 else []
+        target = hint_ratio * len(hay)
+        start = following[0] if following else min(starts, key=lambda st: abs(st - target))
+        end = min(start + span, len(positions)) - 1
+        return positions[start], positions[end] + 1
+    return None
+
+
 def find_piper_binary() -> Optional[str]:
     """
     Cherche Piper dans le PATH, puis dans ~/.local/bin (installation `pipx` ou `pip --user`) :
