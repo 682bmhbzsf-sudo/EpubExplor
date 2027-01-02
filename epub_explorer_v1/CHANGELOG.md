@@ -3,7 +3,9 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et du [Gestionnaire sémantique de version](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [1.0.6] — 2027-01-02 (Fenêtre aimantée et paquet propre)
+
+Paquet `releases/v1.0.6/epub-explorer_1.0.6_all.deb`. Mise à jour de la 1.0.5 sans migration de base.
 
 ### Corrigé
 - **Fenêtre bloquée à ~1045 px** sur un grand écran lors d'un redimensionnement direct à 1024 px (aimantation, mosaïque de fenêtres) : la largeur minimale est désormais celle de la barre latérale compacte. Défaut relevé par le premier passage de la CI.
@@ -19,7 +21,9 @@ Le format suit les principes de [Keep a Changelog](https://keepachangelog.com/fr
 - CONTEXT : diagnostic du premier passage de la CI, PR #5, checklist de reprise et feuille de route mises à jour.
 
 ### Intégration continue
-- Premier passage de GitHub Actions analysé : les deux tâches (bureau et web) passent sur la PR #5, lintian ne signale plus ni erreur ni avertissement.
+- Premier passage de GitHub Actions analysé : les deux tâches (bureau et web) passent, lintian ne signale plus ni erreur ni avertissement.
+- lintian est désormais **bloquant** dans la CI (`--fail-on error,warning`).
+- `pnpm-lock.yaml` et `pnpm-workspace.yaml` ignorés par Git (le projet utilise `npm`).
 
 ## [1.0.5] — 2027-01-01 (Thème sombre et voix à la carte)
 

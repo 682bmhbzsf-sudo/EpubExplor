@@ -6,7 +6,7 @@
 
 **Application desktop locale de recherche plein texte, d’indexation SQLite FTS5, de lecture sécurisée et de lecture à voix haute pour bibliothèques EPUB sur Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.5-1F5C70?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.6-1F5C70?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#-fonctionnalités)
@@ -37,7 +37,7 @@ sha256sum -c SHA256SUMS
 
 # 2. Installer le paquet et ses dépendances système Debian
 sudo apt update
-sudo apt install ./epub-explorer_1.0.5_all.deb
+sudo apt install ./epub-explorer_1.0.6_all.deb
 
 # 3. Créer le venv utilisateur isolé (ne modifie pas les paquets Python système)
 epub-explorer-setup
@@ -240,7 +240,7 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 | `epub-explorer-setup` / `./install.sh` | Crée/met à jour l’environnement virtuel Python isolé |
 | `epub-explorer-cli` | Interface CLI JSON (stdlib Python 3) |
 | `epub-explorer-backup` / `./backup.sh` | Sauvegarde SQLite en ligne vérifiée (`PRAGMA integrity_check`) |
-| `./build_deb.sh [dossier_sortie]` | Construit le paquet Debian `epub-explorer_1.0.5_all.deb` et `SHA256SUMS` |
+| `./build_deb.sh [dossier_sortie]` | Construit le paquet Debian `epub-explorer_1.0.6_all.deb` et `SHA256SUMS` |
 
 ---
 
@@ -248,7 +248,7 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 
 ```bash
 # Avec le venv installé
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests   # 95 réussis, 5 ignorés (1.0.5)
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests   # 95 réussis, 5 ignorés (1.0.6)
 
 # Ou avec Python 3 système (moteur stdlib compatible)
 PYTHONPATH=. python3 -m unittest discover -s tests -v
@@ -257,7 +257,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 PYTHONPATH=. python3 benchmark_load.py --counts 100 1000 10000 50000 --with-real-scan 100
 ```
 
-L’intégration continue GitHub Actions (`../.github/workflows/ci.yml`) rejoue à chaque push : compilation, `ruff`, `pytest` hors écran (jugé sur le rapport JUnit, car Qt WebEngine provoque une erreur de segmentation à la fermeture), construction du `.deb`, `lintian` (0 erreur, 0 avertissement) ; et pour l’atelier web `npm ci`, lint, tests et build.
+L’intégration continue GitHub Actions (`../.github/workflows/ci.yml`) rejoue à chaque push : compilation, `ruff`, `pytest` hors écran (jugé sur le rapport JUnit, car Qt WebEngine provoque une erreur de segmentation à la fermeture), construction du `.deb`, `lintian` bloquant (`--fail-on error,warning`) ; et pour l’atelier web `npm ci`, lint, tests et build.
 
 ---
 
@@ -307,6 +307,7 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer
   - voix gérées dans les Paramètres (liste, suppression, téléchargement à la demande, voix multi-locuteurs), langue choisie d’après le livre, voix et vitesse mémorisées par langue ;
   - ordre de lecture des pages issues d’un PDF (colonnes, légendes, notes) et surlignage de la phrase entière ;
   - fichiers introuvables relocalisables, filtres éditeur et année, export des favoris (Markdown / CSV / JSON), polices obscurcies (IDPF / Adobe), option de suivi des liens symboliques, page de manuel `epub-explorer(1)`.
+- **1.0.6** : fenêtre aimantée sur une moitié d’écran (1024 px) en barre compacte du premier coup ; paquet sans avertissement lintian.
 
 ## 🧭 Feuille de route
 
@@ -316,7 +317,6 @@ Voir le détail exhaustif dans [CONTEXT.md](CONTEXT.md).
 
 - Les livres protégés par DRM sont volontairement ignorés et signalés comme non pris en charge.
 - Les fichiers EPUB dépassant 250 Mio ou présentant un ratio de compression suspect sont rejetés par sécurité.
-- 1.0.5 : sur un grand écran, un redimensionnement direct de la fenêtre à 1024 px (aimantation, mosaïque) s’arrête vers 1045 px ; corrigé pour la prochaine version.
 - Les modèles Piper de plus de 12 locuteurs (`libritts`) n’exposent que leurs 12 premiers locuteurs.
 - Pages issues d’un PDF : les nuages de mots et schémas de texte sont écartés de la lecture à voix haute ; les ligatures dessinées par une police privée (« ff », « fi ») peuvent apparaître comme une espace.
 - La recherche sémantique locale est optionnelle (`requirements-semantic.txt`, `docs/SEMANTIC_SEARCH.md`) et n’effectue **aucun téléchargement automatique** (`local_files_only=True`). Sans `sentence-transformers` ni modèle local, le moteur bascule proprement sur FTS5.

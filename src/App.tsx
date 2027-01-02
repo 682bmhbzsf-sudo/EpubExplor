@@ -183,7 +183,7 @@ export default function App() {
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1F5C70] px-3 py-2 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#184A5B]"
         >
           <Download className="h-3.5 w-3.5 shrink-0" />
-          Paquet .deb (1.0.5)
+          Paquet .deb (1.0.6)
         </a>
         <div className="px-2 text-[11px] leading-snug text-slate-400">
           Exécution 100 % locale sur SQLite FTS5.

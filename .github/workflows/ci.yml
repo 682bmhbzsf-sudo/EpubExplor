@@ -64,7 +64,7 @@ jobs:
       - name: lintian
         run: |
           sudo apt-get install -y --no-install-recommends lintian
-          lintian --no-tag-display-limit "$RUNNER_TEMP"/deb/*.deb || true
+          lintian --no-tag-display-limit --fail-on error,warning "$RUNNER_TEMP"/deb/*.deb
       - uses: actions/upload-artifact@v4
         with:
           name: epub-explorer-deb
