@@ -6,7 +6,7 @@
 
 **Recherche plein texte locale, indexation SQLite FTS5, lecture sécurisée et lecture à voix haute de bibliothèques EPUB pour Debian 13.**
 
-[![Version](https://img.shields.io/badge/version-1.0.5-1F5C70?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.6-1F5C70?style=flat-square)](CHANGELOG.md)
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?style=flat-square&logo=qt&logoColor=white)](#-aperçu)
@@ -53,19 +53,19 @@
 > [!IMPORTANT]
 > Le paquet `.deb` ne modifie **jamais** les paquets Python système de Debian. Chaque utilisateur crée son environnement virtuel isolé avec `epub-explorer-setup`.
 
-1. **Récupérer le paquet** `epub-explorer_1.0.5_all.deb` et son `SHA256SUMS` dans [`releases/v1.0.5/`](releases/v1.0.5/), ou le reconstruire :
+1. **Récupérer le paquet** `epub-explorer_1.0.6_all.deb` et son `SHA256SUMS` dans [`releases/v1.0.6/`](releases/v1.0.6/), ou le reconstruire :
    ```bash
-   ./epub_explorer_v1/build_deb.sh releases/v1.0.5
+   ./epub_explorer_v1/build_deb.sh releases/v1.0.6
    ```
 2. **Vérifier l'empreinte SHA-256** :
    ```bash
-   cd releases/v1.0.5 && sha256sum -c SHA256SUMS
-   # Attendu : epub-explorer_1.0.5_all.deb: Réussi (ou OK)
+   cd releases/v1.0.6 && sha256sum -c SHA256SUMS
+   # Attendu : epub-explorer_1.0.6_all.deb: Réussi (ou OK)
    ```
 3. **Installer le paquet** et ses dépendances système (Python 3, venv, bibliothèques Qt WebEngine) :
    ```bash
    sudo apt update
-   sudo apt install ./epub-explorer_1.0.5_all.deb
+   sudo apt install ./epub-explorer_1.0.6_all.deb
    ```
 4. **Créer l'environnement virtuel Python utilisateur** (sans `sudo`, une seule fois) :
    ```bash
@@ -281,8 +281,7 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 - **Thème Clair / Sombre / Système** (1.0.5), appliqué sans redémarrer ; en mode Système, il suit le réglage du bureau.
 - **Raccourcis clavier** : `Ctrl+K` recherche, `Ctrl+F` recherche dans le livre, `←` / `→` chapitres, `Espace` lire / pause, `Échap`, `F11` plein écran, `Ctrl+` / `Ctrl−` taille du texte, `Ctrl+1/2/3` zones, `F1` liste complète.
 - **Fenêtre dès 888 px de large** (barre latérale réduite aux icônes sous 1180 px) ; largeurs et zones repliées **mémorisées** entre deux sessions.
-  > [!NOTE]
-  > En 1.0.5, sur un grand écran, un redimensionnement direct à 1024 px (aimantation, mosaïque) s'arrêtait vers 1045 px ; corrigé dans la prochaine version (la souris fonctionnait déjà).
+  Depuis la 1.0.6, aimanter la fenêtre sur une moitié d'écran la fait passer directement en barre compacte (en 1.0.5, elle restait bloquée vers 1045 px).
 - **Logo de l'application** affiché dans le dock et le sélecteur de fenêtres (identifiant de bureau `epub-explorer`, Wayland et X11).
 - 7 rubriques : *Recherche*, *Bibliothèque*, *Disques et indexation*, *Lecteur*, *Favoris*, *Historique*, *Paramètres*.
 
@@ -361,7 +360,7 @@ QT_QPA_PLATFORM=offscreen ~/.local/share/epub-explorer/venv/bin/python -m pytest
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-**95 tests réussis, 5 ignorés** (version 1.0.5) :
+**95 tests réussis, 5 ignorés** (version 1.0.6) :
 
 | Fichier | Contenu |
 | :--- | :--- |
@@ -382,7 +381,7 @@ Chaque push et chaque pull request lancent [`.github/workflows/ci.yml`](.github/
 
 | Tâche | Étapes |
 | :--- | :--- |
-| **Application de bureau** (Python 3.12) | bibliothèques Qt système, `pip install -r requirements.txt`, compilation, `ruff` (erreurs `F`), `pytest` hors écran jugé sur le rapport JUnit, construction du `.deb` et vérification de la page de manuel, `lintian` (0 erreur, 0 avertissement), paquet joint comme artefact |
+| **Application de bureau** (Python 3.12) | bibliothèques Qt système, `pip install -r requirements.txt`, compilation, `ruff` (erreurs `F`), `pytest` hors écran jugé sur le rapport JUnit, construction du `.deb` et vérification de la page de manuel, `lintian` bloquant (`--fail-on error,warning`), paquet joint comme artefact |
 | **Atelier web** (Node 22) | `npm ci`, `npm run lint`, `npm run test:ui-logic`, `npm run build` |
 
 > [!NOTE]
@@ -442,6 +441,6 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer ~/.cache/epub-explor
 
 - 🧭 [CONTEXT.md](CONTEXT.md) — bilan complet de ce qui a été réalisé et feuille de route détaillée.
 - 📝 [CHANGELOG.md](CHANGELOG.md) — historique des modifications.
-- 🚀 [RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — notes de la release 1.0.5.
+- 🚀 [RELEASE_NOTES.md](epub_explorer_v1/RELEASE_NOTES.md) — notes de la release 1.0.6.
 - 🧠 [SEMANTIC_SEARCH.md](epub_explorer_v1/docs/SEMANTIC_SEARCH.md) — recherche sémantique locale optionnelle.
 - 🩹 [RAPPORT_CORRECTIONS_P2.md](RAPPORT_CORRECTIONS_P2.md) — corrections P2 (surlignage, trois zones).

@@ -26,3 +26,7 @@ data/library-backup.db
 data/uploads/
 data/backups/
 data/*.tar.gz
+
+# Essais pnpm (le projet utilise npm et package-lock.json)
+pnpm-lock.yaml
+pnpm-workspace.yaml

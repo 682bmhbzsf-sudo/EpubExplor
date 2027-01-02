@@ -1,3 +1,25 @@
+# EPUB Explorer 1.0.6 — Fenêtre aimantée et paquet propre
+
+**Date :** 2027-01-02  
+**Paquet Debian :** `epub-explorer_1.0.6_all.deb`  
+**Cible :** Debian 13 (Trixie) — compatible Python 3.11+
+
+Mise à jour corrective de la 1.0.5 (aucune migration de base, données utilisateur conservées) :
+
+- **fenêtre aimantée sur une moitié d'écran** (ou redimensionnée d'un coup à 1024 px) : elle passe directement en barre latérale compacte, au lieu de rester bloquée vers 1045 px sur un grand écran ;
+- **paquet sans avertissement lintian** : journal `changelog.gz`, script `prerm` vide retiré, description à 80 colonnes ;
+- intégration continue GitHub Actions vérifiée, lintian bloquant.
+
+Mise à jour d'une installation 1.0.x :
+
+```bash
+sudo apt install ./epub-explorer_1.0.6_all.deb
+```
+
+L'environnement virtuel existant (`~/.local/share/epub-explorer/venv`) reste valable : `requirements.txt` est inchangé.
+
+---
+
 # EPUB Explorer 1.0.5 — Thème sombre et voix à la carte
 
 **Date :** 2027-01-01  
