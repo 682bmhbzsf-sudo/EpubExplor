@@ -180,8 +180,13 @@ class MainWindow(QMainWindow):
         self.search_view.refresh_books_filter()
 
         self._sidebar_compact = False
-        # Petit écran : barre latérale compacte dès le départ (sinon la largeur minimale
-        # de la barre complète empêcherait la fenêtre de tenir dans l'écran)
+        # Largeur minimale de la fenêtre = celle du mode compact. Sans cela, Qt bornerait
+        # un redimensionnement à la largeur minimale de la barre complète (≈ 1045 px) avant
+        # que resizeEvent ne passe la barre en mode compact.
+        self._set_sidebar_compact(True)
+        self.centralWidget().setMinimumWidth(self.centralWidget().minimumSizeHint().width())
+        self._set_sidebar_compact(False)
+        # Petit écran : barre latérale compacte dès le départ
         screen = self.screen()
         if screen is not None and screen.availableGeometry().width() < COMPACT_SIDEBAR_BELOW:
             self._set_sidebar_compact(True)

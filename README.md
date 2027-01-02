@@ -11,6 +11,7 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?style=flat-square&logo=qt&logoColor=white)](#-aperçu)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#-architecture)
+[![CI](https://github.com/682bmhbzsf-sudo/EpubExplor/actions/workflows/ci.yml/badge.svg)](https://github.com/682bmhbzsf-sudo/EpubExplor/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-95%20OK-2E7D32?style=flat-square)](#-tests-automatisés)
 [![Voix](https://img.shields.io/badge/voix-Piper%20neuronal-7C3AED?style=flat-square)](#-voix-de-lecture-à-voix-haute-100--hors-ligne)
 [![Local](https://img.shields.io/badge/100%25-Local%20%26%20Hors%20ligne-334155?style=flat-square)](#-sécurité-et-confidentialité)
@@ -280,6 +281,8 @@ piper_voice it/it_IT/paola/medium/it_IT-paola-medium
 - **Thème Clair / Sombre / Système** (1.0.5), appliqué sans redémarrer ; en mode Système, il suit le réglage du bureau.
 - **Raccourcis clavier** : `Ctrl+K` recherche, `Ctrl+F` recherche dans le livre, `←` / `→` chapitres, `Espace` lire / pause, `Échap`, `F11` plein écran, `Ctrl+` / `Ctrl−` taille du texte, `Ctrl+1/2/3` zones, `F1` liste complète.
 - **Fenêtre dès 888 px de large** (barre latérale réduite aux icônes sous 1180 px) ; largeurs et zones repliées **mémorisées** entre deux sessions.
+  > [!NOTE]
+  > En 1.0.5, sur un grand écran, un redimensionnement direct à 1024 px (aimantation, mosaïque) s'arrêtait vers 1045 px ; corrigé dans la prochaine version (la souris fonctionnait déjà).
 - **Logo de l'application** affiché dans le dock et le sélecteur de fenêtres (identifiant de bureau `epub-explorer`, Wayland et X11).
 - 7 rubriques : *Recherche*, *Bibliothèque*, *Disques et indexation*, *Lecteur*, *Favoris*, *Historique*, *Paramètres*.
 
@@ -371,7 +374,19 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 | `test_tts_line_fragments.py` | 5 tests de découpage en phrases des EPUB issus d'un PDF |
 | `test_app_identity.py` | 2 tests d'identité de bureau (logo, `StartupWMClass`) |
 
-Côté web : `npm run lint` (TypeScript) et `npm run test:ui-logic`. Le script `benchmark_load.py` mesure la montée en charge jusqu'à **50 000 livres**.
+Côté web : `npm run lint` (TypeScript) et `npm run test:ui-logic`.
+
+### 🤖 Intégration continue
+
+Chaque push et chaque pull request lancent [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (GitHub Actions, Ubuntu 24.04) :
+
+| Tâche | Étapes |
+| :--- | :--- |
+| **Application de bureau** (Python 3.12) | bibliothèques Qt système, `pip install -r requirements.txt`, compilation, `ruff` (erreurs `F`), `pytest` hors écran jugé sur le rapport JUnit, construction du `.deb` et vérification de la page de manuel, `lintian` (0 erreur, 0 avertissement), paquet joint comme artefact |
+| **Atelier web** (Node 22) | `npm ci`, `npm run lint`, `npm run test:ui-logic`, `npm run build` |
+
+> [!NOTE]
+> La suite `pytest` provoque une erreur de segmentation **après** son rapport (fermeture de Qt WebEngine hors écran). La CI lit donc le rapport JUnit plutôt que le code de sortie. Le script `benchmark_load.py` mesure la montée en charge jusqu'à **50 000 livres**.
 
 ---
 
@@ -401,6 +416,7 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer ~/.cache/epub-explor
 ├── CHANGELOG.md                  # Journal des versions
 ├── README.md                     # Ce document
 ├── RAPPORT_CORRECTIONS_P2.md     # Rapport détaillé des corrections P2 (1.0.1)
+├── .github/workflows/ci.yml      # Intégration continue (bureau + web)
 ├── docs/assets/                  # Logo, captures (Qt 1.0.5 clair et sombre, SVG historique)
 ├── epub_explorer_v1/             # Application Python / PySide6 / Debian 13
 │   ├── epub_explorer/            # Modules métier, CLI, moteur TTS, workers
@@ -409,6 +425,7 @@ rm -rf ~/.local/share/epub-explorer ~/.config/epub-explorer ~/.cache/epub-explor
 │   │       ├── icons.py          # Icônes vectorielles teintées + logo embarqué
 │   │       ├── widgets.py        # Boutons à icône et groupes de barre d'outils
 │   │       └── assets/           # epub-explorer.svg (logo de fenêtre)
+│   ├── docs/                     # epub-explorer.1 (page de manuel), SEMANTIC_SEARCH.md
 │   ├── tests/                    # Suite automatisée (unittest / pytest)
 │   ├── build_deb.sh              # Générateur reproductible du paquet .deb
 │   ├── install.sh / run.sh / backup.sh

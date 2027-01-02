@@ -224,10 +224,15 @@ class TestThreeZoneWorkspace(unittest.TestCase):
         self.assertAlmostEqual(sizes[1], 300, delta=30)
         handle = self.ws.splitter.handle(1)
         self.assertTrue(handle.isVisible())
-        # Fenêtre réduite (écran 1024 × 700) : les trois zones restent accessibles
+        # Fenêtre réduite (écran 1024 × 700) : les trois zones restent accessibles.
+        # Partir de la barre latérale complète (grand écran), comme sur la CI : la fenêtre
+        # doit descendre à 1024 px d'un seul redimensionnement et passer en mode compact.
+        self.win._set_sidebar_compact(False)
+        _app().processEvents()
         self.win.resize(1024, 700)
         _app().processEvents()
-        self.assertLessEqual(self.win.width(), 1060)
+        self.assertLessEqual(self.win.width(), 1024)
+        self.assertTrue(self.win._sidebar_compact)
         self.assert_three_zones_visible()
         self.win.resize(1600, 900)
         _app().processEvents()

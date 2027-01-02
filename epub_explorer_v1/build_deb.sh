@@ -160,7 +160,7 @@ License: Apache-2.0
  can be found in the file '/usr/share/common-licenses/Apache-2.0'.
 EOF
 
-# Journal Debian (changelog.Debian.gz), compressé de façon reproductible
+# Journal Debian (paquet natif : changelog.gz), compressé de façon reproductible
 DEB_DATE="$(date -R -u -d "@${SOURCE_DATE_EPOCH:-$(git -C "${PROJECT_DIR}" log -1 --format=%ct 2>/dev/null || date +%s)}")"
 cat > "${WORK_DIR}/changelog.Debian" <<EOF
 epub-explorer (${VERSION}) unstable; urgency=medium
@@ -170,7 +170,7 @@ epub-explorer (${VERSION}) unstable; urgency=medium
 
  -- EPUB Explorer Release <release@local.invalid>  ${DEB_DATE}
 EOF
-gzip -9n -c "${WORK_DIR}/changelog.Debian" > "${PKG_DIR}/usr/share/doc/epub-explorer/changelog.Debian.gz"
+gzip -9n -c "${WORK_DIR}/changelog.Debian" > "${PKG_DIR}/usr/share/doc/epub-explorer/changelog.gz"
 
 # Pages de manuel (epub-explorer(1) ; les autres commandes renvoient vers elle)
 if [ -f "${PROJECT_DIR}/docs/epub-explorer.1" ]; then
@@ -203,14 +203,14 @@ Suggests: speech-dispatcher, espeak-ng, alsa-utils
 Maintainer: EPUB Explorer Release <release@local.invalid>
 Homepage: https://github.com/682bmhbzsf-sudo/EpubExplor
 Description: Recherche plein texte et lecture sécurisée de fichiers EPUB
- Application desktop locale pour Debian 13 permettant de scanner les disques
- montés, extraire les métadonnées et chapitres EPUB 2/3, indexer en incrémental
- via SQLite FTS5 (insensible aux accents et à la casse) et lire les livres dans
- un lecteur sécurisé sans JavaScript ni accès réseau.
+ Application desktop locale pour Debian 13 qui scanne les disques montés,
+ extrait les métadonnées et chapitres EPUB 2/3, les indexe en incrémental
+ via SQLite FTS5 (insensible aux accents et à la casse) et ouvre les livres
+ dans un lecteur sécurisé, sans JavaScript ni accès réseau.
  .
  Après l'installation, chaque utilisateur lance 'epub-explorer-setup' pour
- créer son environnement virtuel Python isolé (~/.local/share/epub-explorer/venv)
- sans modifier les paquets système Debian.
+ créer son environnement virtuel Python isolé
+ (~/.local/share/epub-explorer/venv) sans modifier les paquets Debian.
 EOF
 
 cat > "${PKG_DIR}/DEBIAN/postinst" <<EOF
@@ -233,13 +233,7 @@ exit 0
 EOF
 chmod 0755 "${PKG_DIR}/DEBIAN/postinst"
 
-cat > "${PKG_DIR}/DEBIAN/prerm" <<'EOF'
-#!/bin/sh
-set -e
-# Les données utilisateur (~/.local/share/epub-explorer) sont préservées.
-exit 0
-EOF
-chmod 0755 "${PKG_DIR}/DEBIAN/prerm"
+# Pas de script prerm : il n'aurait rien à faire (les données de ~/.local/share/epub-explorer sont conservées).
 
 # Construction propre avec propriétaires root:root
 dpkg-deb --build --root-owner-group "${PKG_DIR}" "${DEB_FILE}"

@@ -10,6 +10,7 @@
 [![OS](https://img.shields.io/badge/OS-Debian%2013%20(Trixie)-A81D33?style=flat-square&logo=debian&logoColor=white)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-installation)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%7C%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](#-fonctionnalités)
+[![CI](https://github.com/682bmhbzsf-sudo/EpubExplor/actions/workflows/ci.yml/badge.svg)](https://github.com/682bmhbzsf-sudo/EpubExplor/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-95%20OK-2E7D32?style=flat-square)](#-tests-automatisés)
 [![Voix](https://img.shields.io/badge/voix-Piper%20neuronal-7C3AED?style=flat-square)](#-voix-de-lecture-à-voix-haute-100--hors-ligne)
 
@@ -256,6 +257,8 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 PYTHONPATH=. python3 benchmark_load.py --counts 100 1000 10000 50000 --with-real-scan 100
 ```
 
+L’intégration continue GitHub Actions (`../.github/workflows/ci.yml`) rejoue à chaque push : compilation, `ruff`, `pytest` hors écran (jugé sur le rapport JUnit, car Qt WebEngine provoque une erreur de segmentation à la fermeture), construction du `.deb`, `lintian` (0 erreur, 0 avertissement) ; et pour l’atelier web `npm ci`, lint, tests et build.
+
 ---
 
 ## 💾 Sauvegarde, mise à jour et désinstallation
@@ -313,6 +316,7 @@ Voir le détail exhaustif dans [CONTEXT.md](CONTEXT.md).
 
 - Les livres protégés par DRM sont volontairement ignorés et signalés comme non pris en charge.
 - Les fichiers EPUB dépassant 250 Mio ou présentant un ratio de compression suspect sont rejetés par sécurité.
+- 1.0.5 : sur un grand écran, un redimensionnement direct de la fenêtre à 1024 px (aimantation, mosaïque) s’arrête vers 1045 px ; corrigé pour la prochaine version.
 - Les modèles Piper de plus de 12 locuteurs (`libritts`) n’exposent que leurs 12 premiers locuteurs.
 - Pages issues d’un PDF : les nuages de mots et schémas de texte sont écartés de la lecture à voix haute ; les ligatures dessinées par une police privée (« ff », « fi ») peuvent apparaître comme une espace.
 - La recherche sémantique locale est optionnelle (`requirements-semantic.txt`, `docs/SEMANTIC_SEARCH.md`) et n’effectue **aucun téléchargement automatique** (`local_files_only=True`). Sans `sentence-transformers` ni modèle local, le moteur bascule proprement sur FTS5.
